@@ -128,7 +128,7 @@
     <Grid x:Name="rootGrid">
 
         <!-- ============================== MAIN SCREEN ============================== -->
-        <Grid RowDefinitions="Auto,Auto,*">
+        <Grid  x:Name="mainGrid" RowDefinitions="Auto,Auto,*">
 
             <!-- Top bar -->
             <Grid x:Name="topBar" Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Padding="10,4"

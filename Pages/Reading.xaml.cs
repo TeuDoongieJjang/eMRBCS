@@ -21,7 +21,7 @@ public partial class Reading : ContentPage
 {
     private List<Consumers> _liveMatches = new();
     private DateTime _fieldTapAt = DateTime.MinValue;   // ignores the outside-tap that comes with a field tap
-    private double _padFitW, _padFitH;                  // card size the keypad height was fitted for
+    private bool _fitting, _fitQueued;
     private bool _loadedOnce;            // OnAppearing must load the tapped consumer only once
     private bool _nameInlineActive;      // big screens: typing the name inline
     private string? _lastCommitted;      // docked pad: last typed reading that was already computed
@@ -123,24 +123,86 @@ public partial class Reading : ContentPage
 
         ApplyResponsive();
 
-        // re-scale whenever the real size is known / changes (first layout, rotation, split screen)
-        SizeChanged += (_, _) => { ApplyResponsive(); FitPadHeight(); };
-        cardGrid.SizeChanged += (_, _) => FitPadHeight();
+        SizeChanged += (_, _) => ApplyResponsive();
+        mainGrid.SizeChanged += (_, _) => QueueFit();   // real usable size (status/nav bars excluded)
     }
-    private void ApplyResponsive()
+    private void ApplyResponsive(bool force = false)
+    {
+        double w = Width > 0 ? Width : MyDeviceInfo.device_width;
+        double h = Height > 0 ? Height : MyDeviceInfo.device_height;
+        if (w <= 0 || h <= 0) return;
+        if (!force && Math.Abs(w - _lastW) < 1 && Math.Abs(h - _lastH) < 1) return;
+        _lastW = w; _lastH = h;
+
+        if (_padDocked)
+        {
+            if (!FitToScreen()) ApplyScale(1.0);   // real size not known yet -> mainGrid.SizeChanged refits
+        }
+        else
+            ApplyScale(1.0);
+    }
+
+    private void QueueFit()
+    {
+        if (!_padDocked || _fitQueued) return;
+        _fitQueued = true;
+        Dispatcher.Dispatch(() => { _fitQueued = false; FitToScreen(); });
+    }
+
+    private double NeededHeight(double width)
+        => ((IView)mainGrid).Measure(width, double.PositiveInfinity).Height;
+
+    /// Docked (big screen) mode: find the largest scale at which the whole page fits the height. No scrolling.
+    private bool FitToScreen()
+    {
+        if (!_padDocked || _fitting) return false;
+        double w = mainGrid.Width, h = mainGrid.Height;
+        if (w <= 0 || h <= 0) return false;
+
+        _fitting = true;
+        try
+        {
+            double best = 1.0;
+            ApplyScale(1.0);
+            if (NeededHeight(w) > h)
+            {
+                double lo = 0.5, hi = 1.0;
+                for (int i = 0; i < 7; i++)
+                {
+                    double mid = (lo + hi) / 2;
+                    ApplyScale(mid);
+                    if (NeededHeight(w) <= h) lo = mid; else hi = mid;
+                }
+                best = lo;
+                ApplyScale(best);
+            }
+
+            // spare height -> taller keypad keys (4 rows), capped so the keys never look huge
+            double spare = h - NeededHeight(w);
+            if (spare > 4 && Resources.TryGetValue("PadH", out var pv) && pv is double padH)
+            {
+                double maxPad = Math.Max(padH, 58 * Math.Max(_k, 1));
+                double add = Math.Clamp(spare / 4 - 1, 0, maxPad - padH);
+                if (add > 0.5) Resources["PadH"] = Math.Round(padH + add, 1);
+            }
+            return true;
+        }
+        finally { _fitting = false; }
+    }
+
+    /// fit = 1.0 -> designed size for this screen; < 1 shrinks everything proportionally.
+    private void ApplyScale(double fit)
     {
         double w = Width > 0 ? Width : MyDeviceInfo.device_width;     // dp
         double h = Height > 0 ? Height : MyDeviceInfo.device_height;  // dp
         if (w <= 0 || h <= 0) return;
-        if (Math.Abs(w - _lastW) < 1 && Math.Abs(h - _lastH) < 1) return;
-        _lastW = w; _lastH = h;
 
         // designed for 320 x 533 dp (Honeywell EDA51K)
         double raw = Math.Min(w / 320.0, h / 533.0);
-        double k = Math.Clamp(raw, 0.8, 1.9) * TextBoost;
+        double k = Math.Clamp(raw, 0.8, 1.9) * TextBoost * fit;
         _k = k;
         double g = raw <= 1.0 ? 1.0 : Math.Pow(Math.Clamp(raw, 1.0, 2.2), 1.25);
-        double sp = _padDocked ? 1 + (g - 1) * 0.5 : g;   // docked: keep spacing tighter so the keypad fits
+        double sp = (_padDocked ? 1 + (g - 1) * 0.5 : g) * fit;
 
         void Set(string key, double baseValue) => Resources[key] = Math.Round(baseValue * k, 1);
         double S(double baseValue) => Math.Round(baseValue * sp, 1);
@@ -174,12 +236,8 @@ public partial class Reading : ContentPage
         Set("FsLive", 13);
 
         Resources["LiveRowH"] = Math.Round(13 * k * 1.5 + 16, 1);
-
-        Resources["PadMargin"] = new Thickness(Math.Max(2, Math.Round(2.5 * sp, 1)));
-        if (_padDocked)
-            Resources["PadH"] = Math.Round(Math.Clamp((h - 330 * k) / 4 - 4, 30, 56 * k), 1);   // first estimate, FitPadHeight refines it
-        else
-            Set("PadH", 44);
+        Resources["PadMargin"] = new Thickness(Math.Max(1.5, Math.Round(2.5 * sp, 1)));
+        Resources["PadH"] = _padDocked ? Math.Round(Math.Max(26, 44 * k), 1) : Math.Round(44 * k, 1);
 
         // ---- spacing / padding / margin ----
         double capCol = Math.Round(66 * k, 1);
@@ -212,29 +270,9 @@ public partial class Reading : ContentPage
         if (_padDocked && gridNumericPad.Children.OfType<Border>().FirstOrDefault() is Border padCard)
             padCard.Padding = new Thickness(S(2));
 
-        FitPadHeight(true);
-    }
-
-
-    private void FitPadHeight(bool force = false)
-    {
-        if (!_padDocked) return;
-        double ch = cardGrid.Height, vw = scrollDetails.Width;
-        if (ch <= 0 || vw <= 0) return;
-        if (!force && Math.Abs(ch - _padFitH) < 1 && Math.Abs(cardGrid.Width - _padFitW) < 1) return;
-        _padFitH = ch; _padFitW = cardGrid.Width;
-
-        double padH = Resources.TryGetValue("PadH", out var pv) && pv is double pd ? pd : 40;
-        double m = Resources.TryGetValue("PadMargin", out var mv) && mv is Thickness t ? t.Left : 3;
-
-        double content = ((IView)detailsStack).Measure(vw, double.PositiveInfinity).Height;
-        double pad = ((IView)gridNumericPad).Measure(vw, double.PositiveInfinity).Height;
-        double overhead = pad - 4 * (padH + 2 * m);
-
-        // reserve = room for a 2-line name + 2-line address; raise it for a taller free space / smaller keypad
-        double avail = ch - content - BodyFont() * 2.6;
-        double newH = Math.Clamp((avail - overhead) / 4 - 2 * m, 30, 56 * _k);
-        if (Math.Abs(newH - padH) > 0.5) Resources["PadH"] = Math.Round(newH, 1);
+        // name/address font was set from code, so refresh it with the new body size
+        FitName();
+        FitAddress();
     }
 
     // ---------- numeric pad ----------
@@ -416,6 +454,7 @@ public partial class Reading : ContentPage
         _lastCommitted = null;
         UpdateNavButtons();
         ResetPadToReading(false);
+        QueueFit();
     }
 
     private const double TextBoost = 1.10;
@@ -626,8 +665,8 @@ public partial class Reading : ContentPage
     private void HookOutsideTaps()
     {
         if (!_padDocked) return;
-        foreach (View v in new View[] { cardGrid, scrollDetails, detailsStack, seqGrid, identityGrid,
-                                    bandBorder, bandStack, topBar, gridDetails, gridOptions })
+        foreach (View v in new View[] { cardGrid, detailsStack, seqGrid, identityGrid,
+                                bandBorder, bandStack, topBar, gridDetails, gridOptions })
         {
             var tap = new TapGestureRecognizer();
             tap.Tapped += OnOutsideTapped;
@@ -942,6 +981,7 @@ public partial class Reading : ContentPage
             FitName();
             FitAddress();
             ResetPadToReading(false);
+            QueueFit();
         }
         catch (Exception ex)
         {
@@ -1515,9 +1555,8 @@ public partial class Reading : ContentPage
         await Navigation.PopOnceAsync();
     }
     // ---------- docked keypad (large screens) ----------
-    private const double LargeScreenMinHeightDp = 700;
-    private const double LargeScreenMinWidthDp = 360;
-    private const double CompactReserveDp = 460;   // approx. dp used by everything except the 4 key rows. Raise it if a scrollbar still appears.
+    private const double LargeScreenMinHeightDp = 600;
+    private const double LargeScreenMinWidthDp = 340;
     private static bool IsLargeScreen =>
         MyDeviceInfo.device_height >= LargeScreenMinHeightDp &&
         MyDeviceInfo.device_width >= LargeScreenMinWidthDp;
@@ -1559,6 +1598,10 @@ public partial class Reading : ContentPage
         if (txtCustomEntry.Parent is Border entryBorder) entryBorder.IsVisible = false;
 
         btnCancel.Text = "Reset";
+        scrollDetails.Content = null;
+        cardGrid.Remove(scrollDetails);
+        detailsStack.VerticalOptions = LayoutOptions.Start;
+        cardGrid.Add(detailsStack, 0, 0);
         cardGrid.Add(gridNumericPad, 0, 1);      // fixed at the bottom of the card, not scrollable
         _padDocked = true;
 
@@ -1580,6 +1623,8 @@ public partial class Reading : ContentPage
     {
         if (!liveResults.IsVisible && _liveMatches.Count == 0) return;
         liveResults.IsVisible = false;
+        liveResults.TranslationY = 0;
+        _liveCorrection = 0;
         lstLive.ItemsSource = null;
         _liveMatches = new List<Consumers>();
     }
@@ -1606,8 +1651,27 @@ public partial class Reading : ContentPage
         PlaceLive(anchor, matches.Count);
         liveResults.IsVisible = true;
     }
+    private double _liveCorrection;
+    /// Position of a view relative to rootGrid, in dp.
+    /// Android: uses the real on-screen position (exact). Other platforms: sums the parents' X/Y.
     private (double X, double Y) PosInRoot(VisualElement v)
     {
+#if ANDROID
+        try
+        {
+            if (v.Handler?.PlatformView is global::Android.Views.View pv &&
+                rootGrid.Handler?.PlatformView is global::Android.Views.View rv)
+            {
+                var a = new int[2];
+                var b = new int[2];
+                pv.GetLocationInWindow(a);
+                rv.GetLocationInWindow(b);
+                double d = DeviceDisplay.MainDisplayInfo.Density;
+                return ((a[0] - b[0]) / d, (a[1] - b[1]) / d);
+            }
+        }
+        catch { }
+#endif
         double x = 0, y = 0;
         Element? e = v;
         while (e != null && !ReferenceEquals(e, rootGrid))
@@ -1619,23 +1683,53 @@ public partial class Reading : ContentPage
         return (x, y);
     }
 
+    private const double LiveOverlapDp = 0;   // 0 = touches the field; positive = overlaps it; negative = gap
 
     private void PlaceLive(Border anchor, int count)
     {
         var (x, y) = PosInRoot(anchor);
-        double top = y + anchor.Height;                 // no gap: touches the field
-        double keypadTop = PosInRoot(gridNumericPad).Y; // never go below this
+        double top = y + anchor.Height - LiveOverlapDp;
+        double keypadTop = PosInRoot(gridNumericPad).Y;
+
         double rowH = (Resources.TryGetValue("LiveRowH", out var rv) && rv is double r ? r : 32) + 1;
         double headerH = Math.Round(BodyFont() * 1.8 + 8, 1);
+        const double strokes = 4;   // liveResults border (2 dp top + 2 dp bottom)
 
-        double listMax = keypadTop - top - headerH - 2;
-        listMax = Math.Max(listMax, rowH * 1.5);        // always room for at least 1-2 rows
+        // the whole popup (header + list + border) must end above the keypad
+        double listMax = keypadTop - top - headerH - strokes - 2;
+        listMax = Math.Max(listMax, rowH);
         double listH = count == 0 ? 0 : Math.Min(count * rowH, listMax);
 
         lstLive.HeightRequest = listH;
         lstLive.IsVisible = count > 0;
         liveResults.WidthRequest = Math.Max(200, rootGrid.Width - x - 6);
-        liveResults.Margin = new Thickness(x, top, 0, 0);
+
+        // position with TranslationY (not Margin.Top) so it can be corrected after layout
+        liveResults.Margin = new Thickness(x, 0, 0, 0);
+        liveResults.TranslationY = top + _liveCorrection;
+
+        Dispatcher.Dispatch(() => CorrectLive(anchor));
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(40), () => CorrectLive(anchor));
+    }
+
+    /// Measures where the popup REALLY is and moves it so its top edge sits exactly on the field's bottom edge.
+    private void CorrectLive(Border anchor)
+    {
+#if ANDROID
+        if (!liveResults.IsVisible || anchor.Height <= 0) return;
+
+        var (_, ay) = PosInRoot(anchor);
+        var (_, ly) = PosInRoot(liveResults);
+        if (liveResults.Height <= 0) return;                  // not laid out yet; the delayed call retries
+
+        double want = ay + anchor.Height - LiveOverlapDp;
+        double delta = want - ly;
+        if (Math.Abs(delta) > 0.5)
+        {
+            _liveCorrection += delta;
+            liveResults.TranslationY += delta;
+        }
+#endif
     }
 
     private void EndNameInline()
@@ -3118,6 +3212,7 @@ public partial class Reading : ContentPage
             showOptions = false;
             imgoption.Source = "menuicons/options1.png";
         }
+        QueueFit();
     }
 
     private void OnRemarkTapped(object sender, TappedEventArgs e)
