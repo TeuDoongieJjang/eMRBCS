@@ -171,17 +171,12 @@ public partial class Reading : ContentPage
         if (!force && Math.Abs(w - _lastW) < 1 && Math.Abs(h - _lastH) < 1) return;
         _lastW = w; _lastH = h;
 
-        if (_padDocked)
-        {
-            if (!FitToScreen(force)) ApplyScale(1.0);
-        }
-        else
-            ApplyScale(1.0);
+        if (!FitToScreen(force)) ApplyScale(1.0);
     }
 
     private void QueueFit()
     {
-        if (!_padDocked || _fitQueued) return;
+        if (_fitQueued) return;
         _fitQueued = true;
         Dispatcher.Dispatch(() => { _fitQueued = false; FitToScreen(); });
     }
@@ -192,7 +187,7 @@ public partial class Reading : ContentPage
     /// Docked (big screen) mode. Normal record loads cost ONE measure at most.
     private bool FitToScreen(bool force = false)
     {
-        if (!_padDocked || _fitting) return false;
+        if (_fitting) return false;
         double w = mainGrid.Width, h = mainGrid.Height;
         if (w <= 0 || h <= 0) return false;
 
@@ -218,11 +213,12 @@ public partial class Reading : ContentPage
     }
     private bool FullFit(double w, double h, string key, bool store)
     {
+        double floor = _padDocked ? 0.5 : 0.78;
         double best = 1.0;
         ApplyScale(1.0, force: true, fitLabels: false);
         if (NeededHeight(w) > h)
         {
-            double lo = 0.5, hi = 1.0;
+            double lo = floor, hi = 1.0;
             for (int i = 0; i < 7; i++)
             {
                 double mid = (lo + hi) / 2;
@@ -232,7 +228,7 @@ public partial class Reading : ContentPage
             best = lo;
         }
         ApplyScale(best, force: true, fitLabels: true);
-        for (int i = 0; i < 4 && best > 0.5 && NeededHeight(w) > h + 0.5; i++)
+        for (int i = 0; i < 4 && best > floor && NeededHeight(w) > h + 0.5; i++)
         {
             best *= 0.97;                                          // label wrapping needed a bit more room
             ApplyScale(best, force: true, fitLabels: true);
@@ -240,7 +236,7 @@ public partial class Reading : ContentPage
 
         // spare height -> taller keypad keys (4 rows), capped
         double spare = h - NeededHeight(w);
-        if (spare > 4 && Resources.TryGetValue("PadH", out var pv) && pv is double padH)
+        if (_padDocked && spare > 4 && Resources.TryGetValue("PadH", out var pv) && pv is double padH)
         {
             double maxPad = Math.Max(padH, 58 * Math.Max(_k, 1));
             double add = Math.Clamp(spare / 4 - 1, 0, maxPad - padH);
