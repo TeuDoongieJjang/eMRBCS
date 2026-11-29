@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!--
-    Reading.xaml  -  single-screen layout (no page scrolling) tuned for 480x800 devices
-    (Honeywell EDA51K) and scaled up automatically for bigger phones.
-    Sizes AND spacing are now driven by ApplyScreenScale() in Reading.xaml.cs.
+    Reading.xaml  -  eMRBCS
+    CHANGES vs previous version are tagged  [NEW] / [CHG]
+    - [CHG] every font size / height / margin that was hard-coded is now a DynamicResource (scaled in ApplyResponsive)
+    - [NEW] scrollDetails + detailsHost  : lets the details stack sit at the END (bottom) on big screens
+    - [NEW] entryNameSearch              : inline name typing on big screens (live results)
+    - [NEW] rootGrid + liveResults       : live search results shown beneath the searched field (big screens)
 -->
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
@@ -14,7 +17,7 @@
     <ContentPage.Resources>
         <ResourceDictionary>
 
-            <!-- Sizes. ApplyScreenScale() multiplies these by a screen factor at start-up. -->
+            <!-- Defaults only. ApplyResponsive() replaces all of these from the real screen size. -->
             <x:Double x:Key="FsCaption">11</x:Double>
             <x:Double x:Key="FsBody">13</x:Double>
             <x:Double x:Key="FsValue">16</x:Double>
@@ -23,7 +26,6 @@
             <x:Double x:Key="FieldH">28</x:Double>
             <x:Double x:Key="PadH">44</x:Double>
             <x:Double x:Key="CmdH">38</x:Double>
-            <!-- NEW: top bar / seq no / navigation -->
             <x:Double x:Key="FsTop">16</x:Double>
             <x:Double x:Key="FsTitle">14</x:Double>
             <x:Double x:Key="FsSeq">13</x:Double>
@@ -31,6 +33,22 @@
             <x:Double x:Key="NavIcon">34</x:Double>
             <x:Double x:Key="OptIcon">32</x:Double>
             <x:Double x:Key="TopH">40</x:Double>
+            <!-- [NEW] -->
+            <x:Double x:Key="FsCmd">15</x:Double>
+            <x:Double x:Key="FsPadEntry">26</x:Double>
+            <x:Double x:Key="FsPadSmall">13</x:Double>
+            <x:Double x:Key="TotalH">36</x:Double>
+            <x:Double x:Key="FsWarnIcon">44</x:Double>
+            <x:Double x:Key="FsWarnTitle">20</x:Double>
+            <x:Double x:Key="FsWarnMsg">16</x:Double>
+            <x:Double x:Key="FsBusy">16</x:Double>
+            <x:Double x:Key="FsSearchHdr">15</x:Double>
+            <x:Double x:Key="FsSearchSub">12</x:Double>
+            <x:Double x:Key="FsSearchRow">14</x:Double>
+            <x:Double x:Key="FsLive">13</x:Double>
+            <x:Double x:Key="LiveRowH">32</x:Double>
+            <x:Double x:Key="FsOpt">13</x:Double>
+            <Thickness x:Key="PadMargin">3</Thickness>
 
             <!-- Text -->
             <Style x:Key="Cap" TargetType="Label">
@@ -81,17 +99,15 @@
                 <Setter Property="TextColor" Value="{AppThemeBinding Light={StaticResource TextLight}, Dark={StaticResource TextDark}}" />
                 <Setter Property="BorderColor" Value="{AppThemeBinding Light={StaticResource BorderLightBrush}, Dark={StaticResource BorderDarkBrush}}" />
                 <Setter Property="BorderWidth" Value="1" />
-                <Setter Property="FontSize" Value="15" />
+                <Setter Property="FontSize" Value="{DynamicResource FsCmd}" />
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="HeightRequest" Value="{DynamicResource CmdH}" />
             </Style>
-            <!-- Brand colour. Back / Print / Save all use this now. -->
             <Style x:Key="SaveBtn" TargetType="Button" BasedOn="{StaticResource CmdBtn}">
                 <Setter Property="BackgroundColor" Value="{StaticResource Brand}" />
                 <Setter Property="TextColor" Value="White" />
                 <Setter Property="BorderWidth" Value="0" />
                 <Style.Triggers>
-                    <!-- Print is disabled for unbilled consumers: keep brand colour but dim it -->
                     <Trigger TargetType="Button" Property="IsEnabled" Value="False">
                         <Setter Property="Opacity" Value="0.45" />
                     </Trigger>
@@ -101,19 +117,20 @@
                 <Setter Property="BackgroundColor" Value="{AppThemeBinding Light={StaticResource PadLight}, Dark={StaticResource PadDark}}" />
                 <Setter Property="FontSize" Value="{DynamicResource FsPad}" />
                 <Setter Property="FontAttributes" Value="Bold" />
-                <Setter Property="Margin" Value="3" />
+                <Setter Property="Margin" Value="{DynamicResource PadMargin}" />
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="HeightRequest" Value="{DynamicResource PadH}" />
             </Style>
         </ResourceDictionary>
     </ContentPage.Resources>
 
-    <Grid>
+    <!-- [NEW] rootGrid: live results are positioned relative to it -->
+    <Grid x:Name="rootGrid">
 
         <!-- ============================== MAIN SCREEN ============================== -->
         <Grid RowDefinitions="Auto,Auto,*">
 
-            <!-- Top bar (now scales) -->
+            <!-- Top bar -->
             <Grid x:Name="topBar" Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Padding="10,4"
                   MinimumHeightRequest="{DynamicResource TopH}"
                   BackgroundColor="{AppThemeBinding Light={StaticResource Brand}, Dark={StaticResource BrandDark}}">
@@ -131,224 +148,244 @@
                     </Image.GestureRecognizers>
                 </Image>
             </Grid>
+
             <!-- Options (hidden until the user taps the icon) -->
             <Grid x:Name="gridOptions" Grid.Row="1" IsVisible="False" ColumnDefinitions="*,Auto" Padding="6,0">
-                <Picker x:Name="pickerBillingFilter" Grid.Column="0" FontSize="{DynamicResource FsBody}"
+                <Picker x:Name="pickerBillingFilter" Grid.Column="0" FontSize="{DynamicResource FsOpt}"
                         SelectedIndexChanged="OnConsumerTypeChanged" Title="Choose Consumer Status" />
                 <HorizontalStackLayout Grid.Column="1" VerticalOptions="Center">
                     <CheckBox x:Name="chkPrintOn" IsChecked="False" CheckedChanged="OnCheckPrint" />
-                    <Label Text="Auto Print" FontSize="{DynamicResource FsBody}" VerticalOptions="Center" />
+                    <Label Text="Auto Print" FontSize="{DynamicResource FsOpt}" VerticalOptions="Center" />
                 </HorizontalStackLayout>
             </Grid>
+
             <!-- Details + commands -->
             <Grid x:Name="gridDetails" Grid.Row="2" RowDefinitions="*,Auto" RowSpacing="4" Padding="4,4,4,4">
                 <Border Grid.Row="0" Style="{StaticResource Card}" Padding="0">
-                    <ScrollView VerticalScrollBarVisibility="Never">
-                        <VerticalStackLayout x:Name="detailsStack" Spacing="3" Padding="0,4,0,0">
-                            <!-- Seq no + record navigation (now scales) -->
-                            <Grid x:Name="seqGrid" Margin="4,0" ColumnDefinitions="Auto,*">
-                                <Label x:Name="lblRecordNo" Text="SeqNo: 0" FontAttributes="Bold" FontSize="{DynamicResource FsSeq}"
-                       FontAutoScalingEnabled="False" VerticalOptions="Center"
-                       TextColor="{AppThemeBinding Light={StaticResource Brand}, Dark={StaticResource BrandSoft}}" />
-                                <HorizontalStackLayout x:Name="navButtons" Grid.Column="1" HorizontalOptions="End" Spacing="10">
-                                    <Image x:Name="btnStartRecord" Source="menuicons/startrecord.png"
-                                           HeightRequest="{DynamicResource NavIcon}" WidthRequest="{DynamicResource NavIcon}">
-                                        <Image.GestureRecognizers>
-                                            <TapGestureRecognizer Tapped="OnFirstRecordTapped" />
-                                        </Image.GestureRecognizers>
-                                    </Image>
-                                    <Image x:Name="btnPrevRecord" Source="menuicons/prev.png"
-                                           HeightRequest="{DynamicResource NavIcon}" WidthRequest="{DynamicResource NavIcon}">
-                                        <Image.GestureRecognizers>
-                                            <TapGestureRecognizer Tapped="OnPrevRecordTapped" />
-                                        </Image.GestureRecognizers>
-                                    </Image>
-                                    <Image x:Name="btnNextRecord" Source="menuicons/next.png"
-                                           HeightRequest="{DynamicResource NavIcon}" WidthRequest="{DynamicResource NavIcon}">
-                                        <Image.GestureRecognizers>
-                                            <TapGestureRecognizer Tapped="OnNextRecordTapped" />
-                                        </Image.GestureRecognizers>
-                                    </Image>
-                                    <Image x:Name="btnLastRecord" Source="menuicons/endrecord.png"
-                                           HeightRequest="{DynamicResource NavIcon}" WidthRequest="{DynamicResource NavIcon}">
-                                        <Image.GestureRecognizers>
-                                            <TapGestureRecognizer Tapped="OnLastRecordTapped" />
-                                        </Image.GestureRecognizers>
-                                    </Image>
-                                </HorizontalStackLayout>
-                            </Grid>
+                    <!-- [CHG] cardGrid: row 0 = scrollable details (top aligned), row 1 = docked keypad (big screens, added in code).
+                         The free space sits between Remarks and the keypad; the details scroll when the name/address is very long. -->
+                    <Grid x:Name="cardGrid" RowDefinitions="*,Auto">
+                        <ScrollView x:Name="scrollDetails" Grid.Row="0" VerticalScrollBarVisibility="Never">
+                            <VerticalStackLayout x:Name="detailsStack" Spacing="3" Padding="0,1,0,0" VerticalOptions="Start">
 
-                            <!-- Identity (row/column spacing + caption column set in code) -->
-                            <Grid x:Name="identityGrid" Margin="4,0" ColumnDefinitions="66,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto"
-                  RowSpacing="2" ColumnSpacing="2">
+                                <!-- Seq no + record navigation -->
+                                <Grid x:Name="seqGrid" Margin="4,0" ColumnDefinitions="Auto,*">
+                                    <Label x:Name="lblRecordNo" Text="SeqNo: 0" FontAttributes="Bold" FontSize="{DynamicResource FsSeq}"
+                                       FontAutoScalingEnabled="False" VerticalOptions="Center"
+                                       TextColor="{AppThemeBinding Light={StaticResource Brand}, Dark={StaticResource BrandSoft}}" />
+                                    <HorizontalStackLayout x:Name="navButtons" Grid.Column="1" HorizontalOptions="End" Spacing="10">
+                                        <Image x:Name="btnStartRecord" Source="menuicons/startrecord.png"
+                                           HeightRequest="{DynamicResource NavIcon}" WidthRequest="{DynamicResource NavIcon}">
+                                            <Image.GestureRecognizers>
+                                                <TapGestureRecognizer Tapped="OnFirstRecordTapped" />
+                                            </Image.GestureRecognizers>
+                                        </Image>
+                                        <Image x:Name="btnPrevRecord" Source="menuicons/prev.png"
+                                           HeightRequest="{DynamicResource NavIcon}" WidthRequest="{DynamicResource NavIcon}">
+                                            <Image.GestureRecognizers>
+                                                <TapGestureRecognizer Tapped="OnPrevRecordTapped" />
+                                            </Image.GestureRecognizers>
+                                        </Image>
+                                        <Image x:Name="btnNextRecord" Source="menuicons/next.png"
+                                           HeightRequest="{DynamicResource NavIcon}" WidthRequest="{DynamicResource NavIcon}">
+                                            <Image.GestureRecognizers>
+                                                <TapGestureRecognizer Tapped="OnNextRecordTapped" />
+                                            </Image.GestureRecognizers>
+                                        </Image>
+                                        <Image x:Name="btnLastRecord" Source="menuicons/endrecord.png"
+                                           HeightRequest="{DynamicResource NavIcon}" WidthRequest="{DynamicResource NavIcon}">
+                                            <Image.GestureRecognizers>
+                                                <TapGestureRecognizer Tapped="OnLastRecordTapped" />
+                                            </Image.GestureRecognizers>
+                                        </Image>
+                                    </HorizontalStackLayout>
+                                </Grid>
 
-                                <Label Grid.Row="0" Grid.Column="0" Text="Acct No" Style="{StaticResource Cap}" />
-                                <Border Grid.Row="0" Grid.Column="1" Style="{StaticResource Field}">
-                                    <Label x:Name="txtConsumerAcctNo" Style="{StaticResource Val}" FontAttributes="Bold"
-                           HorizontalOptions="Fill" VerticalOptions="Fill" Padding="8,0" Text="">
-                                        <Label.GestureRecognizers>
-                                            <TapGestureRecognizer Tapped="OnAcctNoTapped" />
-                                        </Label.GestureRecognizers>
-                                    </Label>
-                                </Border>
-                                <Label x:Name="lblTypeSize" Grid.Row="0" Grid.Column="2" Style="{StaticResource Val}"
-                       FontAttributes="Bold" HorizontalTextAlignment="Center"/>
+                                <!-- Identity -->
+                                <Grid x:Name="identityGrid" Margin="4,0" ColumnDefinitions="66,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto"
+                                  RowSpacing="2" ColumnSpacing="2">
 
-                                <Label x:Name="lblPrevAcctNo" Grid.Row="1" Grid.Column="0" Text="Prev Acct"
-                                        Style="{StaticResource Cap}" IsVisible="False">
-                                    <Label.GestureRecognizers>
-                                        <TapGestureRecognizer Tapped="OnPrevAcctNoTapped" />
-                                    </Label.GestureRecognizers>
-                                </Label>
-                                <Border x:Name="borderPrevAcct" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
-                                         Style="{StaticResource Field}" IsVisible="False">
-                                    <Label x:Name="txtConsumerPrevAcctNo" Style="{StaticResource Val}" MaxLines="2"
-                                            LineBreakMode="TailTruncation" HorizontalOptions="Fill" VerticalOptions="Fill"
-                                            VerticalTextAlignment="Center" Padding="8,2" Text="" FontAttributes="Bold">     
+                                    <Label Grid.Row="0" Grid.Column="0" Text="Acct No" Style="{StaticResource Cap}" />
+                                    <Border Grid.Row="0" Grid.Column="1" Style="{StaticResource Field}">
+                                        <Label x:Name="txtConsumerAcctNo" Style="{StaticResource Val}" FontAttributes="Bold"
+                                           HorizontalOptions="Fill" VerticalOptions="Fill" Padding="8,0" Text="">
+                                            <Label.GestureRecognizers>
+                                                <TapGestureRecognizer Tapped="OnAcctNoTapped" />
+                                            </Label.GestureRecognizers>
+                                        </Label>
+                                    </Border>
+                                    <Label x:Name="lblTypeSize" Grid.Row="0" Grid.Column="2" Style="{StaticResource Val}"
+                                       FontAttributes="Bold" HorizontalTextAlignment="Center"/>
+
+                                    <Label x:Name="lblPrevAcctNo" Grid.Row="1" Grid.Column="0" Text="Prev Acct"
+                                       Style="{StaticResource Cap}" IsVisible="False">
                                         <Label.GestureRecognizers>
                                             <TapGestureRecognizer Tapped="OnPrevAcctNoTapped" />
                                         </Label.GestureRecognizers>
                                     </Label>
-                                </Border>
+                                    <Border x:Name="borderPrevAcct" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2"
+                                        Style="{StaticResource Field}" IsVisible="False">
+                                        <Label x:Name="txtConsumerPrevAcctNo" Style="{StaticResource Val}" MaxLines="2"
+                                           LineBreakMode="TailTruncation" HorizontalOptions="Fill" VerticalOptions="Fill"
+                                           VerticalTextAlignment="Center" Padding="8,2" Text="" FontAttributes="Bold">
+                                            <Label.GestureRecognizers>
+                                                <TapGestureRecognizer Tapped="OnPrevAcctNoTapped" />
+                                            </Label.GestureRecognizers>
+                                        </Label>
+                                    </Border>
 
-                                <Label x:Name="lblName" Grid.Row="2" Grid.Column="0" Text="Name" Style="{StaticResource Cap}">
-                                    <Label.GestureRecognizers>
-                                        <TapGestureRecognizer Tapped="OnNameTapped" />
-                                    </Label.GestureRecognizers>
-                                </Label>
-                                <Border Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Field}">
-                                    <Label x:Name="txtConsumerName" Style="{StaticResource Body}"
-                                           HorizontalOptions="Fill" VerticalOptions="Fill"
-                                           VerticalTextAlignment="Center" Padding="8,2" Text="">        
+                                    <Label x:Name="lblName" Grid.Row="2" Grid.Column="0" Text="Name" Style="{StaticResource Cap}">
                                         <Label.GestureRecognizers>
                                             <TapGestureRecognizer Tapped="OnNameTapped" />
                                         </Label.GestureRecognizers>
                                     </Label>
+                                    <!-- [CHG] label + [NEW] inline entry (entry is only used on big screens) -->
+                                    <Border x:Name="borderName" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Field}">
+                                        <Grid>
+                                            <Label x:Name="txtConsumerName" Style="{StaticResource Body}"
+                                               HorizontalOptions="Fill" VerticalOptions="Fill"
+                                               VerticalTextAlignment="Center" Padding="8,2" Text="">
+                                                <Label.GestureRecognizers>
+                                                    <TapGestureRecognizer Tapped="OnNameTapped" />
+                                                </Label.GestureRecognizers>
+                                            </Label>
+                                            <Entry x:Name="entryNameSearch" IsVisible="False"
+                                               FontSize="{DynamicResource FsBody}" FontAutoScalingEnabled="False"
+                                               Placeholder="Type name..." Keyboard="Text" ReturnType="Search"
+                                               ClearButtonVisibility="WhileEditing"
+                                               HorizontalOptions="Fill" VerticalOptions="Fill" Margin="4,0"
+                                               TextChanged="OnNameSearchTextChanged"
+                                               Completed="OnNameSearchCompleted"
+                                               Unfocused="OnNameSearchUnfocused" />
+                                        </Grid>
+                                    </Border>
+
+                                    <Label Grid.Row="3" Grid.Column="0" Text="Meter No" Style="{StaticResource Cap}" />
+                                    <Border Grid.Row="3" Grid.Column="1" Style="{StaticResource Field}">
+                                        <Label x:Name="txtConsumerMeterNo" Style="{StaticResource Val}"
+                                           HorizontalOptions="Fill" VerticalOptions="Fill" Padding="8,0" Text="">
+                                            <Label.GestureRecognizers>
+                                                <TapGestureRecognizer Tapped="OnMeterNoTapped" />
+                                            </Label.GestureRecognizers>
+                                        </Label>
+                                    </Border>
+                                    <Label x:Name="txtConsumerStatus" Grid.Row="3" Grid.Column="2" Style="{StaticResource Body}" Text="" />
+
+                                    <Label x:Name="lbladdress" Grid.Row="4" Grid.Column="0" Text="Address" Style="{StaticResource Cap}" />
+                                    <Label x:Name="txtConsumerAddress" Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2"
+                                       Style="{StaticResource Body}" Text="" />
+                                </Grid>
+
+                                <!-- ===== READINGS & BILLING band ===== -->
+                                <Border x:Name="bandBorder" Margin="0,0,0,0" Padding="4,4,4,4"
+                                    Stroke="{AppThemeBinding Light={StaticResource BorderLightBrush}, Dark={StaticResource BorderDarkBrush}}"
+                                    StrokeThickness="1"
+                                    BackgroundColor="{AppThemeBinding Light=#F5F7FA, Dark=#1F242C}">
+                                    <Border.StrokeShape>
+                                        <RoundRectangle CornerRadius="10" />
+                                    </Border.StrokeShape>
+                                    <VerticalStackLayout x:Name="bandStack" Spacing="4">
+
+                                        <Grid ColumnDefinitions="Auto,*,Auto,*,Auto,*,Auto" ColumnSpacing="0">
+                                            <VerticalStackLayout Grid.Column="0" Spacing="1">
+                                                <Label x:Name="lblAverage" Text="Average" Style="{StaticResource Cap}" HorizontalTextAlignment="Center"/>
+                                                <Border Style="{StaticResource FieldBlack}">
+                                                    <Label x:Name="txtConsumerAverage" Style="{StaticResource Val}" Text="0"
+                                                       TextColor="Yellow" HorizontalTextAlignment="Center"
+                                                       HorizontalOptions="Fill" VerticalOptions="Fill" Padding="4,0" />
+                                                </Border>
+                                            </VerticalStackLayout>
+
+                                            <VerticalStackLayout Grid.Column="2" Spacing="1">
+                                                <Label x:Name="lblprevreading" Text="Prev Rdg" Style="{StaticResource Cap}" HorizontalTextAlignment="Center"/>
+                                                <Label x:Name="txtConsumerPrevReading" Style="{StaticResource Val}" Text="0"
+                                                   HeightRequest="{DynamicResource FieldH}" Padding="4,0" HorizontalTextAlignment="Center"/>
+                                            </VerticalStackLayout>
+
+                                            <VerticalStackLayout Grid.Column="4" Spacing="1">
+                                                <Label x:Name="lblpresreading" Text="Pres Rdg" Style="{StaticResource Cap}" HorizontalTextAlignment="Center"/>
+                                                <Border Style="{StaticResource FieldBrand}">
+                                                    <Label x:Name="txtConsumerPresReading" Style="{StaticResource Val}" Text=" "
+                                                       TextColor="White" FontAttributes="Bold" HorizontalTextAlignment="Center"
+                                                       HorizontalOptions="Fill" VerticalOptions="Fill" Padding="6,0">
+                                                        <Label.GestureRecognizers>
+                                                            <TapGestureRecognizer Tapped="OnPresReadingTapped" />
+                                                        </Label.GestureRecognizers>
+                                                    </Label>
+                                                </Border>
+                                            </VerticalStackLayout>
+
+                                            <VerticalStackLayout Grid.Column="6" Spacing="1">
+                                                <Label x:Name="lblusage" Text="Usage" Style="{StaticResource Cap}" HorizontalTextAlignment="Center"/>
+                                                <Border Style="{StaticResource FieldBlack}">
+                                                    <Label x:Name="txtConsumerUsage" Style="{StaticResource Val}" Text=" "
+                                                       TextColor="Yellow" HorizontalTextAlignment="Center"
+                                                       HorizontalOptions="Fill" VerticalOptions="Fill" Padding="4,0" />
+                                                </Border>
+                                            </VerticalStackLayout>
+                                        </Grid>
+
+                                        <Grid ColumnDefinitions="Auto,*,Auto,*,Auto" ColumnSpacing="0">
+                                            <VerticalStackLayout Grid.Column="0" Spacing="1">
+                                                <Label x:Name="lblOthers" Text="Other" Style="{StaticResource Cap}" HorizontalTextAlignment="Center"/>
+                                                <Label x:Name="txtConsumerOthers" Style="{StaticResource Val}" Text="0.00"
+                                                   HeightRequest="{DynamicResource FieldH}" Padding="4,0" HorizontalTextAlignment="Center"/>
+                                            </VerticalStackLayout>
+                                            <VerticalStackLayout Grid.Column="2" Spacing="1">
+                                                <Label x:Name="lblArrears" Text="Arrears" Style="{StaticResource Cap}" HorizontalTextAlignment="Center"/>
+                                                <Label x:Name="txtConsumerArrears" Style="{StaticResource Val}" Text="0.00"
+                                                   HeightRequest="{DynamicResource FieldH}" Padding="4,0" HorizontalTextAlignment="Center"/>
+                                            </VerticalStackLayout>
+                                            <VerticalStackLayout Grid.Column="4" Spacing="1">
+                                                <Label x:Name="lblcurrentbill" Text="Current Bill" Style="{StaticResource Cap}" HorizontalTextAlignment="Center"/>
+                                                <Label x:Name="txtConsumerCurrentBill" Style="{StaticResource Val}" Text="0.00"
+                                                   FontAttributes="Bold" HeightRequest="{DynamicResource FieldH}" Padding="4,0" HorizontalTextAlignment="Center"/>
+                                            </VerticalStackLayout>
+                                        </Grid>
+
+                                        <!-- Total Bill -->
+                                        <Grid x:Name="totalGrid" ColumnDefinitions="66,*" ColumnSpacing="4">
+                                            <Label x:Name="lbltotalbill" Grid.Column="0" Text="Total Bill" Style="{StaticResource Cap}" />
+                                            <!-- [CHG] MinimumHeightRequest is now a resource -->
+                                            <Border x:Name="borderTotal" Grid.Column="1" Style="{StaticResource FieldBlack}"
+                                                MinimumHeightRequest="{DynamicResource TotalH}">
+                                                <Label x:Name="txtConsumerTotalBill" Text="0.00" TextColor="Yellow" FontAttributes="Bold"
+                                                   FontSize="{DynamicResource FsTotal}" FontAutoScalingEnabled="False"
+                                                   HorizontalTextAlignment="End" VerticalTextAlignment="Center"
+                                                   HorizontalOptions="Fill" VerticalOptions="Fill" Padding="8,0" />
+                                            </Border>
+                                        </Grid>
+
+                                        <!-- Remarks -->
+                                        <Grid x:Name="remarksGrid" ColumnDefinitions="66,*" ColumnSpacing="4">
+                                            <Label Grid.Column="0" Text="Remarks" Style="{StaticResource Cap}" />
+                                            <Border Grid.Column="1" Style="{StaticResource FieldBrand}">
+                                                <Grid>
+                                                    <Label x:Name="txtRemarks" IsVisible="True" Text="Normal Reading" TextColor="White"
+                                                       FontAttributes="Bold" FontSize="{DynamicResource FsBody}" FontAutoScalingEnabled="False"
+                                                       VerticalTextAlignment="Center" HorizontalOptions="Fill" VerticalOptions="Fill"
+                                                       LineBreakMode="TailTruncation" Padding="8,0">
+                                                        <Label.GestureRecognizers>
+                                                            <TapGestureRecognizer Tapped="OnRemarkTapped" />
+                                                        </Label.GestureRecognizers>
+                                                    </Label>
+                                                    <Picker x:Name="pickerRemarks" IsVisible="False" Title="Choose Remarks"
+                                                        TextColor="White" TitleColor="White" FontSize="{DynamicResource FsBody}" Margin="4,0"
+                                                        SelectedIndexChanged="OnRemarkChanged"
+                                                        Focused="OnRemarkFocus" Unfocused="OnRemarkUnFocus" />
+                                                </Grid>
+                                            </Border>
+                                        </Grid>
+
+                                    </VerticalStackLayout>
                                 </Border>
 
-                                <Label Grid.Row="3" Grid.Column="0" Text="Meter No" Style="{StaticResource Cap}" />
-                                <Border Grid.Row="3" Grid.Column="1" Style="{StaticResource Field}">
-                                    <Label x:Name="txtConsumerMeterNo" Style="{StaticResource Val}"
-                                            HorizontalOptions="Fill" VerticalOptions="Fill" Padding="8,0" Text="">
-                                        <Label.GestureRecognizers>
-                                            <TapGestureRecognizer Tapped="OnMeterNoTapped" />
-                                        </Label.GestureRecognizers>
-                                    </Label>
-                                </Border>
-                                <Label x:Name="txtConsumerStatus" Grid.Row="3" Grid.Column="2" Style="{StaticResource Body}" Text="" />
-
-                                <Label x:Name="lbladdress" Grid.Row="4" Grid.Column="0" Text="Address" Style="{StaticResource Cap}" />
-                                <Label x:Name="txtConsumerAddress" Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2"
-                       Style="{StaticResource Body}" Text="" />
-                            </Grid>
-
-                            <!-- ===== READINGS & BILLING band ===== -->
-                            <Border x:Name="bandBorder" Margin="0,0,0,0" Padding="4,4,4,4"
-        Stroke="{AppThemeBinding Light={StaticResource BorderLightBrush}, Dark={StaticResource BorderDarkBrush}}"
-        StrokeThickness="1"
-        BackgroundColor="{AppThemeBinding Light=#F5F7FA, Dark=#1F242C}">
-                                <Border.StrokeShape>
-                                    <RoundRectangle CornerRadius="10" />
-                                </Border.StrokeShape>
-                                <VerticalStackLayout x:Name="bandStack" Spacing="4">
-
-                                    <Grid ColumnDefinitions="Auto,*,Auto,*,Auto,*,Auto" ColumnSpacing="0">
-                                        <VerticalStackLayout Grid.Column="0" Spacing="1">
-                                            <Label x:Name="lblAverage" Text="Average" Style="{StaticResource Cap}" HorizontalTextAlignment="Center"/>
-                                            <Border Style="{StaticResource FieldBlack}">
-                                                <Label x:Name="txtConsumerAverage" Style="{StaticResource Val}" Text="0"
-                           TextColor="Yellow" HorizontalTextAlignment="Center"
-                           HorizontalOptions="Fill" VerticalOptions="Fill" Padding="4,0" />
-                                            </Border>
-                                        </VerticalStackLayout>
-
-                                        <VerticalStackLayout Grid.Column="2" Spacing="1">
-                                            <Label x:Name="lblprevreading" Text="Prev Rdg" Style="{StaticResource Cap}" HorizontalTextAlignment="Center"/>
-                                            <Label x:Name="txtConsumerPrevReading" Style="{StaticResource Val}" Text="0"
-                       HeightRequest="{DynamicResource FieldH}" Padding="4,0" HorizontalTextAlignment="Center"/>
-                                        </VerticalStackLayout>
-
-                                        <VerticalStackLayout Grid.Column="4" Spacing="1">
-                                            <Label x:Name="lblpresreading" Text="Pres Rdg" Style="{StaticResource Cap}" HorizontalTextAlignment="Center"/>
-                                            <Border Style="{StaticResource FieldBrand}">
-                                                <Label x:Name="txtConsumerPresReading" Style="{StaticResource Val}" Text=" "
-                           TextColor="White" FontAttributes="Bold" HorizontalTextAlignment="Center"
-                           HorizontalOptions="Fill" VerticalOptions="Fill" Padding="6,0">
-                                                    <Label.GestureRecognizers>
-                                                        <TapGestureRecognizer Tapped="OnPresReadingTapped" />
-                                                    </Label.GestureRecognizers>
-                                                </Label>
-                                            </Border>
-                                        </VerticalStackLayout>
-
-                                        <VerticalStackLayout Grid.Column="6" Spacing="1">
-                                            <Label x:Name="lblusage" Text="Usage" Style="{StaticResource Cap}" HorizontalTextAlignment="Center"/>
-                                            <Border Style="{StaticResource FieldBlack}">
-                                                <Label x:Name="txtConsumerUsage" Style="{StaticResource Val}" Text=" "
-                                                        TextColor="Yellow" HorizontalTextAlignment="Center"
-                                                        HorizontalOptions="Fill" VerticalOptions="Fill" Padding="4,0" />
-                                            </Border>
-                                        </VerticalStackLayout>
-                                    </Grid>
-
-                                    <Grid ColumnDefinitions="Auto,*,Auto,*,Auto" ColumnSpacing="0">
-                                        <VerticalStackLayout Grid.Column="0" Spacing="1">
-                                            <Label x:Name="lblOthers" Text="Other" Style="{StaticResource Cap}" HorizontalTextAlignment="Center"/>
-                                            <Label x:Name="txtConsumerOthers" Style="{StaticResource Val}" Text="0.00"
-                                                    HeightRequest="{DynamicResource FieldH}" Padding="4,0" HorizontalTextAlignment="Center"/>
-                                        </VerticalStackLayout>
-                                        <VerticalStackLayout Grid.Column="2" Spacing="1">
-                                            <Label x:Name="lblArrears" Text="Arrears" Style="{StaticResource Cap}" HorizontalTextAlignment="Center"/>
-                                            <Label x:Name="txtConsumerArrears" Style="{StaticResource Val}" Text="0.00"
-                                                    HeightRequest="{DynamicResource FieldH}" Padding="4,0" HorizontalTextAlignment="Center"/>
-                                        </VerticalStackLayout>
-                                        <VerticalStackLayout Grid.Column="4" Spacing="1">
-                                            <Label x:Name="lblcurrentbill" Text="Current Bill" Style="{StaticResource Cap}" HorizontalTextAlignment="Center"/>
-                                            <Label x:Name="txtConsumerCurrentBill" Style="{StaticResource Val}" Text="0.00"
-                                                    FontAttributes="Bold" HeightRequest="{DynamicResource FieldH}" Padding="4,0" HorizontalTextAlignment="Center"/>
-                                        </VerticalStackLayout>
-                                    </Grid>
-
-                                    <!-- Total Bill -->
-                                    <Grid x:Name="totalGrid" ColumnDefinitions="66,*" ColumnSpacing="4">
-                                        <Label x:Name="lbltotalbill" Grid.Column="0" Text="Total Bill" Style="{StaticResource Cap}" />
-                                        <Border Grid.Column="1" Style="{StaticResource FieldBlack}" MinimumHeightRequest="36">
-                                            <Label x:Name="txtConsumerTotalBill" Text="0.00" TextColor="Yellow" FontAttributes="Bold"
-                       FontSize="{DynamicResource FsTotal}" FontAutoScalingEnabled="False"
-                       HorizontalTextAlignment="End" VerticalTextAlignment="Center"
-                       HorizontalOptions="Fill" VerticalOptions="Fill" Padding="8,0" />
-                                        </Border>
-                                    </Grid>
-
-                                    <!-- Remarks -->
-                                    <Grid x:Name="remarksGrid" ColumnDefinitions="66,*" ColumnSpacing="4">
-                                        <Label Grid.Column="0" Text="Remarks" Style="{StaticResource Cap}" />
-                                        <Border Grid.Column="1" Style="{StaticResource FieldBrand}">
-                                            <Grid>
-                                                <Label x:Name="txtRemarks" IsVisible="True" Text="Normal Reading" TextColor="White"
-                           FontAttributes="Bold" FontSize="{DynamicResource FsBody}" FontAutoScalingEnabled="False"
-                           VerticalTextAlignment="Center" HorizontalOptions="Fill" VerticalOptions="Fill"
-                           LineBreakMode="TailTruncation" Padding="8,0">
-                                                    <Label.GestureRecognizers>
-                                                        <TapGestureRecognizer Tapped="OnRemarkTapped" />
-                                                    </Label.GestureRecognizers>
-                                                </Label>
-                                                <Picker x:Name="pickerRemarks" IsVisible="False" Title="Choose Remarks"
-                            TextColor="White" TitleColor="White" FontSize="{DynamicResource FsBody}" Margin="4,0"
-                            SelectedIndexChanged="OnRemarkChanged"
-                            Focused="OnRemarkFocus" Unfocused="OnRemarkUnFocus" />
-                                            </Grid>
-                                        </Border>
-                                    </Grid>
-
-                                </VerticalStackLayout>
-                            </Border>
-
-                        </VerticalStackLayout>
-                    </ScrollView>
+                            </VerticalStackLayout>
+                        </ScrollView>
+                    </Grid>
                 </Border>
 
-                <!-- Commands: Back / Print / Save all use the brand colour -->
+                <!-- Commands -->
                 <Grid x:Name="gridCommands" Grid.Row="1" ColumnDefinitions="*,*,*" ColumnSpacing="6">
                     <Button x:Name="btnCloseDetails" Grid.Column="0" Text="Back" Style="{StaticResource SaveBtn}"
                             Clicked="OnCloseDetails" Focused="OnSaveFocus" Unfocused="OnSaveUnFocus" />
@@ -360,7 +397,7 @@
             </Grid>
         </Grid>
 
-        <!-- ============================== NUMERIC PAD (overlay) ============================== -->
+        <!-- ============================== NUMERIC PAD (overlay on small screens, docked on big ones) ============================== -->
         <Grid x:Name="gridNumericPad" IsVisible="False" BackgroundColor="#B3000000" ZIndex="5">
             <Border Style="{StaticResource Card}" Stroke="{StaticResource Brand}" StrokeThickness="2"
                     HorizontalOptions="Fill" VerticalOptions="End" Margin="10" Padding="6">
@@ -374,7 +411,8 @@
 
                     <Border Grid.Row="1" Grid.ColumnSpan="4" Margin="3,0,3,3" Style="{StaticResource FieldBase}"
                             BackgroundColor="{AppThemeBinding Light=#EEEEEE, Dark=#2E2E2E}">
-                        <Entry x:Name="txtCustomEntry" Text="0.00" FontSize="26" FontAttributes="Bold"
+                        <Entry x:Name="txtCustomEntry" Text="0.00" FontSize="{DynamicResource FsPadEntry}" FontAttributes="Bold"
+                               FontAutoScalingEnabled="False"
                                HorizontalTextAlignment="End" IsReadOnly="True" MinimumHeightRequest="46" />
                     </Border>
 
@@ -391,13 +429,14 @@
                     <Button x:Name="btnNumber1" Style="{StaticResource PadBtn}" Grid.Row="4" Grid.Column="0" Clicked="OnClickB1" Text="1" />
                     <Button x:Name="btnNumber2" Style="{StaticResource PadBtn}" Grid.Row="4" Grid.Column="1" Clicked="OnClickB2" Text="2" />
                     <Button x:Name="btnNumber3" Style="{StaticResource PadBtn}" Grid.Row="4" Grid.Column="2" Clicked="OnClickB3" Text="3" />
-                    <Button x:Name="btnok"      Style="{StaticResource PadBtn}" Grid.Row="5" Grid.Column="3" Clicked="OnClickOk" Text="OK" FontSize="18"
+                    <Button x:Name="btnok"      Style="{StaticResource PadBtn}" Grid.Row="5" Grid.Column="3" Clicked="OnClickOk" Text="OK"
                             BackgroundColor="{StaticResource Brand}" />
 
                     <Button x:Name="btnNumber0" Style="{StaticResource PadBtn}" Grid.Row="5" Grid.Column="0" Clicked="OnClickB0" Text="0" />
                     <Button x:Name="btnPeriod"  Style="{StaticResource PadBtn}" Grid.Row="5" Grid.Column="1" Clicked="OnClickPeriod" Text="." />
                     <Button x:Name="btnDash"    Style="{StaticResource PadBtn}" Grid.Row="5" Grid.Column="2" Clicked="OnClickDash" Text="-" />
-                    <Button x:Name="btnCancel"  Style="{StaticResource PadBtn}" Grid.Row="4" Grid.Column="3" Clicked="OnClickCancel" Text="Back" FontSize="13" />
+                    <Button x:Name="btnCancel"  Style="{StaticResource PadBtn}" Grid.Row="4" Grid.Column="3" Clicked="OnClickCancel" Text="Back"
+                            FontSize="{DynamicResource FsPadSmall}" />
                 </Grid>
             </Border>
         </Grid>
@@ -406,25 +445,25 @@
         <Grid x:Name="busyOverlay" IsVisible="False" BackgroundColor="#99000000" ZIndex="10">
             <VerticalStackLayout VerticalOptions="Center" HorizontalOptions="Center" Spacing="12">
                 <ActivityIndicator IsRunning="True" Color="White" WidthRequest="56" HeightRequest="56" />
-                <Label x:Name="lblBusy" Text="Please wait..." TextColor="White" FontSize="16"
-                       HorizontalTextAlignment="Center" />
+                <Label x:Name="lblBusy" Text="Please wait..." TextColor="White" FontSize="{DynamicResource FsBusy}"
+                       FontAutoScalingEnabled="False" HorizontalTextAlignment="Center" />
             </VerticalStackLayout>
         </Grid>
 
-        <!-- ============================== SEARCH RESULTS ============================== -->
+        <!-- ============================== SEARCH RESULTS (full list, after OK) ============================== -->
         <Grid x:Name="gridSearchResults" IsVisible="False" BackgroundColor="#99000000" ZIndex="11">
             <Border Style="{StaticResource Card}" StrokeThickness="0" Margin="14,40" Padding="0">
                 <Grid RowDefinitions="Auto,Auto,*,Auto">
                     <Label x:Name="lblSearchMode" Grid.Row="0" BackgroundColor="{StaticResource Brand}" TextColor="White"
-                           FontAttributes="Bold" FontSize="15" Padding="12,8" />
-                    <Label x:Name="lblSearchSubtitle" Grid.Row="1" FontSize="12" Margin="12,6"
+                           FontAttributes="Bold" FontSize="{DynamicResource FsSearchHdr}" FontAutoScalingEnabled="False" Padding="12,8" />
+                    <Label x:Name="lblSearchSubtitle" Grid.Row="1" FontSize="{DynamicResource FsSearchSub}" FontAutoScalingEnabled="False" Margin="12,6"
                            TextColor="{AppThemeBinding Light={StaticResource MutedLight}, Dark={StaticResource MutedDark}}" />
 
                     <CollectionView x:Name="lstSearchResults" Grid.Row="2" SelectionMode="None">
                         <CollectionView.ItemTemplate>
                             <DataTemplate x:DataType="pages:SearchResultItem">
                                 <VerticalStackLayout>
-                                    <Label Text="{Binding Text}" FontSize="14" Padding="12,10" />
+                                    <Label Text="{Binding Text}" FontSize="{DynamicResource FsSearchRow}" FontAutoScalingEnabled="False" Padding="12,10" />
                                     <BoxView HeightRequest="1"
                                              Color="{AppThemeBinding Light={StaticResource FrameBorderLight}, Dark={StaticResource FrameBorderDark}}" />
                                     <VerticalStackLayout.GestureRecognizers>
@@ -439,30 +478,62 @@
                 </Grid>
             </Border>
         </Grid>
+
+        <!-- ============================== [NEW] LIVE SEARCH RESULTS (big screens, beneath the searched field) ============================== -->
+        <Border x:Name="liveResults" IsVisible="False" ZIndex="8"
+                HorizontalOptions="Start" VerticalOptions="Start" Padding="0"
+                Stroke="{StaticResource Brand}" StrokeThickness="2"
+                BackgroundColor="{AppThemeBinding Light=White, Dark=#1E1E1E}">
+            <Border.StrokeShape>
+                <RoundRectangle CornerRadius="8" />
+            </Border.StrokeShape>
+            <Grid RowDefinitions="Auto,Auto">
+                <Label x:Name="lblLiveHeader" Grid.Row="0" BackgroundColor="{StaticResource Brand}" TextColor="White"
+                       FontAttributes="Bold" FontSize="{DynamicResource FsLive}" FontAutoScalingEnabled="False"
+                       Padding="8,4" LineBreakMode="TailTruncation" />
+                <!-- virtualized: ALL matches can be listed without a performance cost -->
+                <CollectionView x:Name="lstLive" Grid.Row="1" SelectionMode="None" ItemSizingStrategy="MeasureFirstItem">
+                    <CollectionView.ItemTemplate>
+                        <DataTemplate x:DataType="pages:SearchResultItem">
+                            <VerticalStackLayout>
+                                <Label Text="{Binding Text}" FontSize="{DynamicResource FsBody}" FontAutoScalingEnabled="False"
+                                       HeightRequest="{DynamicResource LiveRowH}" Padding="10,0"
+                                       VerticalTextAlignment="Center" MaxLines="1" LineBreakMode="TailTruncation" />
+                                <BoxView HeightRequest="1" Color="Gray" Opacity="0.35" />
+                                <VerticalStackLayout.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnLiveRowTapped" />
+                                </VerticalStackLayout.GestureRecognizers>
+                            </VerticalStackLayout>
+                        </DataTemplate>
+                    </CollectionView.ItemTemplate>
+                </CollectionView>
+            </Grid>
+        </Border>
+
         <!-- ============================== WARNING ALERT (yellow on black) ============================== -->
         <Grid x:Name="gridWarning" IsVisible="False" BackgroundColor="#CC000000" ZIndex="20">
             <Border BackgroundColor="Black" Stroke="Yellow" StrokeThickness="4"
-            Margin="16" Padding="0" VerticalOptions="Center">
+                    Margin="16" Padding="0" VerticalOptions="Center">
                 <Border.StrokeShape>
                     <RoundRectangle CornerRadius="12" />
                 </Border.StrokeShape>
                 <VerticalStackLayout Spacing="10" Padding="16">
-                    <Label x:Name="lblWarnIcon" Text="⚠" TextColor="Yellow" FontSize="44"
-                   HorizontalOptions="Center" FontAutoScalingEnabled="False" />
-                    <Label x:Name="lblWarnTitle" TextColor="Yellow" FontSize="20" FontAttributes="Bold"
-                   HorizontalOptions="Center" HorizontalTextAlignment="Center"
-                   FontAutoScalingEnabled="False" />
+                    <Label x:Name="lblWarnIcon" Text="⚠" TextColor="Yellow" FontSize="{DynamicResource FsWarnIcon}"
+                           HorizontalOptions="Center" FontAutoScalingEnabled="False" />
+                    <Label x:Name="lblWarnTitle" TextColor="Yellow" FontSize="{DynamicResource FsWarnTitle}" FontAttributes="Bold"
+                           HorizontalOptions="Center" HorizontalTextAlignment="Center"
+                           FontAutoScalingEnabled="False" />
                     <BoxView HeightRequest="2" Color="Yellow" />
-                    <Label x:Name="lblWarnMessage" TextColor="Yellow" FontSize="16"
-                   HorizontalTextAlignment="Start" FontAutoScalingEnabled="False" />
+                    <Label x:Name="lblWarnMessage" TextColor="Yellow" FontSize="{DynamicResource FsWarnMsg}"
+                           HorizontalTextAlignment="Start" FontAutoScalingEnabled="False" />
                     <Grid ColumnDefinitions="*,*" ColumnSpacing="10" Margin="0,6,0,0">
                         <Button x:Name="btnWarnCancel" Grid.Column="0" Text="No"
-                        BackgroundColor="#333333" TextColor="Yellow"
-                        BorderColor="Yellow" BorderWidth="2" FontAttributes="Bold"
-                        Clicked="OnWarnCancel" />
+                                BackgroundColor="#333333" TextColor="Yellow"
+                                BorderColor="Yellow" BorderWidth="2" FontAttributes="Bold"
+                                Clicked="OnWarnCancel" />
                         <Button x:Name="btnWarnAccept" Grid.Column="1" Text="Yes"
-                        BackgroundColor="Yellow" TextColor="Black" FontAttributes="Bold"
-                        Clicked="OnWarnAccept" />
+                                BackgroundColor="Yellow" TextColor="Black" FontAttributes="Bold"
+                                Clicked="OnWarnAccept" />
                     </Grid>
                 </VerticalStackLayout>
             </Border>

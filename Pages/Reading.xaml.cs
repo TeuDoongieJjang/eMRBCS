@@ -19,6 +19,15 @@ namespace eMRBCS.Pages;
 public sealed record SearchResultItem(int Index, string Text);
 public partial class Reading : ContentPage
 {
+    private List<Consumers> _liveMatches = new();
+    private DateTime _fieldTapAt = DateTime.MinValue;   // ignores the outside-tap that comes with a field tap
+    private double _padFitW, _padFitH;                  // card size the keypad height was fitted for
+    private bool _loadedOnce;            // OnAppearing must load the tapped consumer only once
+    private bool _nameInlineActive;      // big screens: typing the name inline
+    private string? _lastCommitted;      // docked pad: last typed reading that was already computed
+    private double _lastW, _lastH;       // last size used by ApplyResponsive
+    private double _k = 1;               // current text scale
+    private const int LiveMax = 30;      // rows shown in the live results
     private static string ListTitle(int idx) => idx switch
     {
         0 => "Unbilled Consumer",
@@ -105,20 +114,129 @@ public partial class Reading : ContentPage
     {
         InitializeComponent();
         InitializePickers();
-        if (pickerBillingFilter.SelectedIndex == 0)
-        {
-            btnPrint.IsEnabled = false;
-        }
-        else
-        {
-            btnPrint.IsEnabled = true;
-        }
+        btnPrint.IsEnabled = pickerBillingFilter.SelectedIndex != 0;
         chkPrintOn.IsChecked = false;
 
-        ScreenAdjustment();
         HookFitLabels();
-        DockKeypadIfLarge();
+        DockKeypadIfLarge();     // decides _padDocked first, because the scaling depends on it
+        HookOutsideTaps();
+
+        ApplyResponsive();
+
+        // re-scale whenever the real size is known / changes (first layout, rotation, split screen)
+        SizeChanged += (_, _) => { ApplyResponsive(); FitPadHeight(); };
+        cardGrid.SizeChanged += (_, _) => FitPadHeight();
     }
+    private void ApplyResponsive()
+    {
+        double w = Width > 0 ? Width : MyDeviceInfo.device_width;     // dp
+        double h = Height > 0 ? Height : MyDeviceInfo.device_height;  // dp
+        if (w <= 0 || h <= 0) return;
+        if (Math.Abs(w - _lastW) < 1 && Math.Abs(h - _lastH) < 1) return;
+        _lastW = w; _lastH = h;
+
+        // designed for 320 x 533 dp (Honeywell EDA51K)
+        double raw = Math.Min(w / 320.0, h / 533.0);
+        double k = Math.Clamp(raw, 0.8, 1.9) * TextBoost;
+        _k = k;
+        double g = raw <= 1.0 ? 1.0 : Math.Pow(Math.Clamp(raw, 1.0, 2.2), 1.25);
+        double sp = _padDocked ? 1 + (g - 1) * 0.5 : g;   // docked: keep spacing tighter so the keypad fits
+
+        void Set(string key, double baseValue) => Resources[key] = Math.Round(baseValue * k, 1);
+        double S(double baseValue) => Math.Round(baseValue * sp, 1);
+
+        // ---- sizes (DynamicResource in XAML) ----
+        Set("FsCaption", 13);
+        Set("FsBody", 13);
+        Set("FsValue", 16);
+        Set("FsTotal", 20);
+        Set("FsPad", 22);
+        Set("FsPadEntry", 26);
+        Set("FsPadSmall", 13);
+        Set("FsCmd", 15);
+        Set("FieldH", 28);
+        Set("TotalH", 36);
+        Set("CmdH", 38);
+        Set("FsTop", 16);
+        Set("FsTitle", 14);
+        Set("FsSeq", 13);
+        Set("FsPadMode", 14);
+        Set("NavIcon", 32);
+        Set("OptIcon", 32);
+        Set("TopH", 40);
+        Set("FsWarnIcon", 44);
+        Set("FsWarnTitle", 20);
+        Set("FsWarnMsg", 16);
+        Set("FsBusy", 16);
+        Set("FsSearchHdr", 15);
+        Set("FsSearchSub", 12);
+        Set("FsSearchRow", 14);
+        Set("FsLive", 13);
+
+        Resources["LiveRowH"] = Math.Round(13 * k * 1.5 + 16, 1);
+
+        Resources["PadMargin"] = new Thickness(Math.Max(2, Math.Round(2.5 * sp, 1)));
+        if (_padDocked)
+            Resources["PadH"] = Math.Round(Math.Clamp((h - 330 * k) / 4 - 4, 30, 56 * k), 1);   // first estimate, FitPadHeight refines it
+        else
+            Set("PadH", 44);
+
+        // ---- spacing / padding / margin ----
+        double capCol = Math.Round(66 * k, 1);
+
+        topBar.Padding = new Thickness(S(10), S(3));
+        topBar.ColumnSpacing = S(5);
+
+        detailsStack.Spacing = S(3);
+        detailsStack.Padding = new Thickness(0, S(2), 0, 0);
+        seqGrid.Margin = new Thickness(S(3), 0);
+        navButtons.Spacing = S(10);
+
+        identityGrid.Margin = new Thickness(S(3), 0);
+        identityGrid.RowSpacing = S(2);
+        identityGrid.ColumnSpacing = S(2);
+        identityGrid.ColumnDefinitions[0].Width = new GridLength(capCol);
+
+        bandBorder.Padding = new Thickness(S(3));
+        bandStack.Spacing = S(3);
+
+        totalGrid.ColumnSpacing = S(3);
+        totalGrid.ColumnDefinitions[0].Width = new GridLength(capCol);
+        remarksGrid.ColumnSpacing = S(3);
+        remarksGrid.ColumnDefinitions[0].Width = new GridLength(capCol);
+
+        gridDetails.RowSpacing = S(3);
+        gridDetails.Padding = new Thickness(S(3));
+        gridCommands.ColumnSpacing = S(5);
+
+        if (_padDocked && gridNumericPad.Children.OfType<Border>().FirstOrDefault() is Border padCard)
+            padCard.Padding = new Thickness(S(2));
+
+        FitPadHeight(true);
+    }
+
+
+    private void FitPadHeight(bool force = false)
+    {
+        if (!_padDocked) return;
+        double ch = cardGrid.Height, vw = scrollDetails.Width;
+        if (ch <= 0 || vw <= 0) return;
+        if (!force && Math.Abs(ch - _padFitH) < 1 && Math.Abs(cardGrid.Width - _padFitW) < 1) return;
+        _padFitH = ch; _padFitW = cardGrid.Width;
+
+        double padH = Resources.TryGetValue("PadH", out var pv) && pv is double pd ? pd : 40;
+        double m = Resources.TryGetValue("PadMargin", out var mv) && mv is Thickness t ? t.Left : 3;
+
+        double content = ((IView)detailsStack).Measure(vw, double.PositiveInfinity).Height;
+        double pad = ((IView)gridNumericPad).Measure(vw, double.PositiveInfinity).Height;
+        double overhead = pad - 4 * (padH + 2 * m);
+
+        // reserve = room for a 2-line name + 2-line address; raise it for a taller free space / smaller keypad
+        double avail = ch - content - BodyFont() * 2.6;
+        double newH = Math.Clamp((avail - overhead) / 4 - 2 * m, 30, 56 * _k);
+        if (Math.Abs(newH - padH) > 0.5) Resources["PadH"] = Math.Round(newH, 1);
+    }
+
     // ---------- numeric pad ----------
     private void AppendDigit(char d)
     {
@@ -153,6 +271,7 @@ public partial class Reading : ContentPage
         }
 
         ResetPadToReading();
+        if (field == 0) _lastCommitted = (txtCustomEntry.Text ?? "").Trim();
         btnSave.Focus();
     }
 
@@ -201,7 +320,7 @@ public partial class Reading : ContentPage
 
     private void OnHardwareKey(object sender, Android.Views.Keycode keyCode)
     {
-        if (_searchPromptOpen || _warningOpen) return;
+        if (_searchPromptOpen || _warningOpen || busyOverlay.IsVisible) return;
         string key = keyCode.ToString();
 
         if (PadActive)
@@ -234,7 +353,11 @@ public partial class Reading : ContentPage
         MessagingCenter.Unsubscribe<object, Android.Views.Keycode>(this, "KeyDown");
         MessagingCenter.Subscribe<object, Android.Views.Keycode>(this, "KeyDown", OnHardwareKey);
 #endif
-        OnConsumerLoad(ConsumerRecords.acctNo);
+        if (!_loadedOnce)
+        {
+            _loadedOnce = true;
+            OnConsumerLoad(ConsumerRecords.acctNo);
+        }
         btnSave.Focus();
     }
 
@@ -287,79 +410,17 @@ public partial class Reading : ContentPage
         txtConsumerPresReading.Text = " ";
         txtConsumerTotalBill.Text = "0.00";
         pickerRemarks.SelectedIndex = -1;
+        txtConsumerOthers.Text = "0.00";
+        lblArrears.Text = "Arrears:";
+        txtRemarks.Text = "Normal Reading";
+        _lastCommitted = null;
         UpdateNavButtons();
         ResetPadToReading(false);
     }
-    private void ScreenAdjustment() => ApplyScreenScale();
+
     private const double TextBoost = 1.10;
 
-    private void ApplyScreenScale()
-    {
-        double w = MyDeviceInfo.device_width;    // dp
-        double h = MyDeviceInfo.device_height;   // dp
-        if (w <= 0 || h <= 0) return;
 
-        // designed for 320 x 533 dp (Honeywell EDA51K)
-        double raw = Math.Min(w / 320.0, h / 533.0);
-
-        // text / control size factor (unchanged behaviour)
-        double k = Math.Clamp(raw, 0.85, 1.35) * TextBoost;
-
-        // spacing factor: 1.0 on small screens (spacing stays exactly as you like it),
-        // grows faster than the text on large screens so nothing looks tight
-        double rl = Math.Clamp(raw, 0.85, 1.8);
-        double g = rl <= 1.0 ? 1.0 : rl * rl;
-
-        void Set(string key, double baseValue) => Resources[key] = Math.Round(baseValue * k, 1);
-        double S(double baseValue) => Math.Round(baseValue * g, 1);
-
-        // ---- sizes (DynamicResource in XAML) ----
-        Set("FsCaption", 13);
-        Set("FsBody", 13);
-        Set("FsValue", 16);
-        Set("FsTotal", 20);
-        Set("FsPad", 22);
-        Set("FieldH", 28);
-        Set("PadH", 44);
-        Set("CmdH", 38);
-
-        // NEW: top bar, seq no, navigation buttons, options icon
-        Set("FsTop", 16);
-        Set("FsTitle", 14);
-        Set("FsSeq", 13);
-        Set("FsPadMode", 14);
-        Set("NavIcon", 30);
-        Set("OptIcon", 32);
-        Set("TopH", 40);
-
-        // ---- spacing / padding / margin ----
-        double capCol = Math.Round(66 * k, 1);          // caption column grows with the caption font
-
-        topBar.Padding = new Thickness(S(10), S(3));
-        topBar.ColumnSpacing = S(5);
-
-        detailsStack.Spacing = S(3);
-        detailsStack.Padding = new Thickness(0, S(3), 0, 0);
-        seqGrid.Margin = new Thickness(S(3), 0);
-        navButtons.Spacing = S(10);
-
-        identityGrid.Margin = new Thickness(S(3), 0);
-        identityGrid.RowSpacing = S(2);
-        identityGrid.ColumnSpacing = S(2);
-        identityGrid.ColumnDefinitions[0].Width = new GridLength(capCol);
-
-        bandBorder.Padding = new Thickness(S(3));
-        bandStack.Spacing = S(3);
-
-        totalGrid.ColumnSpacing = S(3);
-        totalGrid.ColumnDefinitions[0].Width = new GridLength(capCol);
-        remarksGrid.ColumnSpacing = S(3);
-        remarksGrid.ColumnDefinitions[0].Width = new GridLength(capCol);
-
-        gridDetails.RowSpacing = S(3);
-        gridDetails.Padding = new Thickness(S(3));
-        gridCommands.ColumnSpacing = S(5);
-    }
     private const double SmallScreenDp = 360;       // <= this width (dp) = "small screen". Adjust to taste.
     private static bool IsSmallScreen => MyDeviceInfo.device_width > 0 && MyDeviceInfo.device_width <= SmallScreenDp;
 
@@ -562,8 +623,57 @@ public partial class Reading : ContentPage
         }
 
     }
+    private void HookOutsideTaps()
+    {
+        if (!_padDocked) return;
+        foreach (View v in new View[] { cardGrid, scrollDetails, detailsStack, seqGrid, identityGrid,
+                                    bandBorder, bandStack, topBar, gridDetails, gridOptions })
+        {
+            var tap = new TapGestureRecognizer();
+            tap.Tapped += OnOutsideTapped;
+            v.GestureRecognizers.Add(tap);
+        }
+    }
+
+    private void OnOutsideTapped(object? sender, TappedEventArgs e)
+    {
+        if ((DateTime.UtcNow - _fieldTapAt).TotalMilliseconds < 350) return;   // the tap that opened the search
+        CancelLiveSearch();
+    }
+
+    private void CancelLiveSearch()
+    {
+        if (_nameInlineActive) { EndNameInline(); return; }
+        if (_padEngaged && selected_field is 1 or 2 or 4)
+            ResetPadToReading();          // restores the field text and goes back to the present reading
+        else
+            HideLive();
+    }
+
+    private void StartNameInline()
+    {
+        _fieldTapAt = DateTime.UtcNow;
+        RestoreEdit();
+        HideLive();
+        _padEngaged = false;
+        selected_field = 3;
+        _nameInlineActive = true;
+        _searchPromptOpen = true;            // block hardware keys while typing
+
+        txtConsumerName.IsVisible = false;
+        entryNameSearch.Text = "";
+        entryNameSearch.IsVisible = true;
+        ApplyHighlight();
+        entryNameSearch.Focus();
+    }
     private async void OnNameTapped(object sender, EventArgs e)
     {
+        if (_padDocked)
+        {
+            StartNameInline();
+            return;
+        }
+
         selected_field = 3;
         _searchPromptOpen = true;
         string? term;
@@ -641,43 +751,15 @@ public partial class Reading : ContentPage
         string term = (parameter ?? "").Trim();
         if (term.Length == 0) return;
 
-        var source = ConsumerRecords.lstconsumers.Where(c => c.status == pickerBillingFilter.SelectedIndex);
-        var cmp = StringComparer.OrdinalIgnoreCase;
-        string searchName;
-        List<Consumers> matches;
-        Func<Consumers, string> label;
-
-        if (selected_field == 1)            // account no
+        // NOTE: everything that reads selected_field happens BEFORE the first await
+        var matches = FindMatches(selected_field, term, out var label, out string searchName);
+        string modeText = selected_field switch
         {
-            searchName = "Account No: ";
-            matches = source.Where(c => (c.accountNo ?? "").Contains(term, StringComparison.OrdinalIgnoreCase))
-                            .OrderBy(c => c.accountNo, cmp).ToList();
-            label = c => $"{c.accountNo} - {(c.consumer_name ?? "").Trim()}";
-        }
-        else if (selected_field == 2)       // meter no
-        {
-            searchName = "Meter No: ";
-            matches = source.Where(c => (c.meterno ?? "").Contains(term, StringComparison.OrdinalIgnoreCase))
-                            .OrderBy(c => c.meterno, cmp).ThenBy(c => c.accountNo, cmp).ToList();
-            label = c => $"{c.meterno} - {(c.consumer_name ?? "").Trim()} ({c.accountNo})";
-        }
-        else if (selected_field == 4)       // prev account no
-        {
-            searchName = "Prev Acct No: ";
-            matches = source.Where(c => (c.prev_account_no ?? "").Contains(term, StringComparison.OrdinalIgnoreCase))
-                            .OrderBy(c => c.prev_account_no, cmp).ThenBy(c => c.accountNo, cmp).ToList();
-            label = c => $"{(c.prev_account_no ?? "").Trim()} - {(c.consumer_name ?? "").Trim()} ({c.accountNo})";
-        }
-        else                                // name
-        {
-            searchName = "Name: ";
-            var tokens = term.Split(new[] { ' ', ',', '.' },
-                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            matches = source.Where(c => !string.IsNullOrEmpty(c.consumer_name) &&
-                                        tokens.All(t => c.consumer_name.Contains(t, StringComparison.OrdinalIgnoreCase)))
-                            .OrderBy(c => c.consumer_name.Trim(), cmp).ThenBy(c => c.accountNo, cmp).ToList();
-            label = c => $"{c.consumer_name.Trim()} ({c.accountNo})";
-        }
+            1 => "Account No",
+            2 => "Meter No",
+            4 => "Prev Acct No",
+            _ => "Name"
+        };
 
         Consumers? result = null;
         if (matches.Count == 1)
@@ -686,18 +768,10 @@ public partial class Reading : ContentPage
         }
         else if (matches.Count > 1)
         {
-            // ALL matches are shown (the CollectionView virtualizes, so large lists stay smooth)
-            var labels = matches.Select(label).ToArray();
-            string title = $"{matches.Count} matches found";
-
-            string modeText = selected_field switch
-            {
-                1 => "Account No",
-                2 => "Meter No",
-                4 => "Prev Acct No",
-                _ => "Name"
-            };
-            int idx = await PickSearchResultAsync($"Search by {modeText}\n{ListTitle(pickerBillingFilter.SelectedIndex)}", title, labels);
+            int idx = await PickSearchResultAsync(
+                $"Search by {modeText}\n{ListTitle(pickerBillingFilter.SelectedIndex)}",
+                $"{matches.Count} matches found",
+                matches.Select(label).ToArray());
             if (idx < 0) return;
             result = matches[idx];
         }
@@ -822,7 +896,7 @@ public partial class Reading : ContentPage
         try
         {
             if (consumer == null) return;
-
+            _lastCommitted = null;
             lblRecordNo.Text = "SeqNo: " + consumer.seqno;
             selected_idno = consumer.accountID;
             selected_seqno = consumer.seqno;
@@ -867,7 +941,6 @@ public partial class Reading : ContentPage
             UpdateNavButtons();
             FitName();
             FitAddress();
-            UpdateNavButtons();
             ResetPadToReading(false);
         }
         catch (Exception ex)
@@ -898,15 +971,31 @@ public partial class Reading : ContentPage
     }
     private static float ParseFloat(string value)
     {
-        if (float.TryParse(value, out float result))
-        {
-            return result;
-        }
-        else
-        {
-            return 0f;
-        }
+        if (string.IsNullOrWhiteSpace(value)) return 0f;
+        if (float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float r)) return r;
+        if (float.TryParse(value, NumberStyles.Float, CultureInfo.CurrentCulture, out r)) return r;
+        return 0f;
     }
+    private string CurrentRemark()
+    => pickerRemarks.SelectedIndex != -1
+        ? (pickerRemarks.SelectedItem?.ToString() ?? "")
+        : (txtRemarks.Text ?? "").Trim();
+
+    private static bool IsAutoRemark(string r)
+        => r.EndsWith("% Below Average", StringComparison.OrdinalIgnoreCase)
+        || r.EndsWith("% Above Average", StringComparison.OrdinalIgnoreCase);
+    private async Task CommitPendingReadingAsync()
+    {
+        if (!_padDocked || selected_field != 0) return;
+        string entry = (txtCustomEntry.Text ?? "").Trim();
+        if (entry.Length == 0 || entry == "-" || entry == ".") return;
+        if (entry == _lastCommitted) return;
+
+        _lastCommitted = entry;
+        txtConsumerPresReading.Text = ParseFloat(entry).ToString();
+        await RecomputeCurrentAsync(force: true);
+    }
+
     private async void OnCloseDetails(object sender, EventArgs e)
     {
         ////await Navigation.PopAsync();
@@ -1466,17 +1555,13 @@ public partial class Reading : ContentPage
             padCard.Padding = new Thickness(2);
         }
 
-        // no title, no entry box: the tapped field itself shows what is typed
         lblPadMode.IsVisible = false;
         if (txtCustomEntry.Parent is Border entryBorder) entryBorder.IsVisible = false;
 
         btnCancel.Text = "Reset";
-        detailsStack.Add(gridNumericPad);
+        cardGrid.Add(gridNumericPad, 0, 1);      // fixed at the bottom of the card, not scrollable
         _padDocked = true;
 
-        ApplyCompactScale();
-
-        // mirror whatever the keypad types into the active field
         txtCustomEntry.TextChanged += (_, e) =>
         {
             if (!_padDocked) return;
@@ -1484,76 +1569,126 @@ public partial class Reading : ContentPage
             if (lbl == null) return;
             string t = e.NewTextValue ?? "";
             lbl.Text = (selected_field == 0 && t.Length == 0) ? " " : t;
+
+            if (_padEngaged && selected_field is 1 or 2 or 4)
+                ShowLiveResults(selected_field, t);
         };
 
         ResetPadToReading(false);
     }
-    private void ApplyCompactScale()
+    private void HideLive()
     {
-        double h = MyDeviceInfo.device_height;
-        double padH = Math.Clamp((h - CompactReserveDp) / 4.0 - 4, 30, 54);
-
-        void Set(string k, double v) => Resources[k] = v;
-        // ---- sizes (DynamicResource in XAML) ----
-        Set("FsCaption", 13);
-        Set("FsBody", 13);
-        Set("FsValue", 16);
-        Set("FsTotal", 20);
-        Set("FsPad", 22);
-        Set("FieldH", 28);
-        Set("PadH", padH);
-        Set("CmdH", 38);
-
-        // NEW: top bar, seq no, navigation buttons, options icon
-        Set("FsTop", 16);
-        Set("FsTitle", 14);
-        Set("FsSeq", 15);
-        Set("FsPadMode", 14);
-        Set("NavIcon", 36);
-        Set("OptIcon", 32);
-        Set("TopH", 40);
-
-        topBar.Padding = new Thickness(8, 2);
-        topBar.ColumnSpacing = 4;
-        detailsStack.Spacing = 2;
-        detailsStack.Padding = new Thickness(0, 2, 0, 0);
-        seqGrid.Margin = new Thickness(2, 0);
-        navButtons.Spacing = 8;
-        identityGrid.Margin = new Thickness(2, 0);
-        identityGrid.RowSpacing = 1;
-        identityGrid.ColumnSpacing = 2;
-        identityGrid.ColumnDefinitions[0].Width = new GridLength(58);
-        bandBorder.Padding = new Thickness(3);
-        bandStack.Spacing = 2;
-        totalGrid.ColumnSpacing = 3;
-        totalGrid.ColumnDefinitions[0].Width = new GridLength(58);
-        remarksGrid.ColumnSpacing = 3;
-        remarksGrid.ColumnDefinitions[0].Width = new GridLength(58);
-        gridDetails.RowSpacing = 2;
-        gridDetails.Padding = new Thickness(2);
-        gridCommands.ColumnSpacing = 4;
-
-        if (txtConsumerTotalBill.Parent is Border tb) tb.MinimumHeightRequest = 28;
-
-        foreach (var b in gridButtons.Children.OfType<Button>())
-            b.Margin = new Thickness(2);
-        btnok.FontSize = 16;
-        btnCancel.FontSize = 12;
+        if (!liveResults.IsVisible && _liveMatches.Count == 0) return;
+        liveResults.IsVisible = false;
+        lstLive.ItemsSource = null;
+        _liveMatches = new List<Consumers>();
     }
+
+
+    private void ShowLiveResults(int field, string? text)
+    {
+        string term = (text ?? "").Trim();
+        var anchor = FieldBorder(field);
+        if (!_padDocked || term.Length == 0 || anchor == null || anchor.Width <= 0)
+        {
+            HideLive();
+            return;
+        }
+
+        var matches = FindMatches(field, term, out var label, out _);
+        _liveMatches = matches;
+        lstLive.ItemsSource = matches.Select((c, i) => new SearchResultItem(i, label(c))).ToList();
+
+        lblLiveHeader.Text = matches.Count == 0
+            ? "No match found"
+            : $"{matches.Count} match{(matches.Count == 1 ? "" : "es")} - tap one, or OK for the list";
+
+        PlaceLive(anchor, matches.Count);
+        liveResults.IsVisible = true;
+    }
+    private (double X, double Y) PosInRoot(VisualElement v)
+    {
+        double x = 0, y = 0;
+        Element? e = v;
+        while (e != null && !ReferenceEquals(e, rootGrid))
+        {
+            if (e is VisualElement ve) { x += ve.X; y += ve.Y; }
+            if (e is ScrollView sv) { x -= sv.ScrollX; y -= sv.ScrollY; }
+            e = e.Parent;
+        }
+        return (x, y);
+    }
+
+
+    private void PlaceLive(Border anchor, int count)
+    {
+        var (x, y) = PosInRoot(anchor);
+        double top = y + anchor.Height;                 // no gap: touches the field
+        double keypadTop = PosInRoot(gridNumericPad).Y; // never go below this
+        double rowH = (Resources.TryGetValue("LiveRowH", out var rv) && rv is double r ? r : 32) + 1;
+        double headerH = Math.Round(BodyFont() * 1.8 + 8, 1);
+
+        double listMax = keypadTop - top - headerH - 2;
+        listMax = Math.Max(listMax, rowH * 1.5);        // always room for at least 1-2 rows
+        double listH = count == 0 ? 0 : Math.Min(count * rowH, listMax);
+
+        lstLive.HeightRequest = listH;
+        lstLive.IsVisible = count > 0;
+        liveResults.WidthRequest = Math.Max(200, rootGrid.Width - x - 6);
+        liveResults.Margin = new Thickness(x, top, 0, 0);
+    }
+
+    private void EndNameInline()
+    {
+        if (!_nameInlineActive) return;
+        _nameInlineActive = false;
+        if (!gridSearchResults.IsVisible) _searchPromptOpen = false;
+
+        entryNameSearch.IsVisible = false;
+        entryNameSearch.Text = "";
+        txtConsumerName.IsVisible = true;
+        HideLive();
+        ResetPadToReading();
+    }
+    private void OnLiveRowTapped(object? sender, TappedEventArgs e)
+    {
+        if ((sender as BindableObject)?.BindingContext is SearchResultItem item
+            && item.Index >= 0 && item.Index < _liveMatches.Count)
+            PickLive(_liveMatches[item.Index]);
+    }
+
+    private void PickLive(Consumers c)
+    {
+        EndNameInline();
+        HideLive();
+        ClosePad();
+        OnLoadConsumerDetails(c);     // ends with ResetPadToReading(false)
+        btnSave.Focus();
+    }
+
+    private Border? FieldBorder(int field)
+    {
+        Element? e = field == 3 ? txtConsumerName : LabelForField(field);
+        while (e != null && e is not Border) e = e.Parent;
+        return e as Border;
+    }
+
     private void ApplyHighlight()
     {
-        foreach (var l in new[] { txtConsumerAcctNo, txtConsumerMeterNo, txtConsumerPresReading, txtConsumerPrevAcctNo })
-            if (l.Parent is Border b)
-            {
-                b.ClearValue(Border.StrokeProperty);
-                b.ClearValue(Border.StrokeThicknessProperty);
-            }
+        for (int f = 0; f <= 4; f++)
+        {
+            var b = FieldBorder(f);
+            if (b == null) continue;
+            b.ClearValue(Border.StrokeProperty);
+            b.ClearValue(Border.StrokeThicknessProperty);
+        }
 
         if (!_padDocked) return;
-        if (LabelForField(selected_field)?.Parent is Border ab)
+        var active = FieldBorder(selected_field);
+        if (active != null)
         {
-            ab.Stroke = new SolidColorBrush(Colors.Orange);
-            ab.StrokeThickness = 3;
+            active.Stroke = new SolidColorBrush(Colors.Orange);
+            active.StrokeThickness = 3;
         }
     }
     private void RestoreEdit()
@@ -1566,6 +1701,7 @@ public partial class Reading : ContentPage
     {
         if (!_padDocked) return;
 
+        HideLive();
         if (restore) RestoreEdit(); else _editLabel = null;
 
         _padEngaged = false;
@@ -1580,7 +1716,10 @@ public partial class Reading : ContentPage
     {
         if (_padDocked)
         {
-            // tapping the Pres Reading field while already on it: just keep typing
+            _fieldTapAt = DateTime.UtcNow;
+            if (_nameInlineActive) EndNameInline();
+            HideLive();
+
             if (field == 0 && selected_field == 0 && _editLabel == txtConsumerPresReading)
             {
                 _padEngaged = true;
@@ -1597,7 +1736,7 @@ public partial class Reading : ContentPage
             _editBackup = lbl?.Text;
 
             txtCustomEntry.Text = initial;
-            if (field != 0 && lbl != null) lbl.Text = initial;   // clear the field while searching
+            if (field != 0 && lbl != null) lbl.Text = initial;
             ApplyHighlight();
             return;
         }
@@ -1615,11 +1754,70 @@ public partial class Reading : ContentPage
     private void ClosePad()
     {
         _padEngaged = false;
+        HideLive();
         if (!_padDocked)
         {
             gridNumericPad.IsVisible = false;
             gridDetails.IsEnabled = true;
         }
+    }
+    private List<Consumers> FindMatches(int field, string term, out Func<Consumers, string> label, out string searchName)
+    {
+        int status = pickerBillingFilter.SelectedIndex;
+        var source = (ConsumerRecords.lstconsumers ?? new List<Consumers>()).Where(c => c.status == status);
+        var cmp = StringComparer.OrdinalIgnoreCase;
+
+        switch (field)
+        {
+            case 1:   // account no
+                searchName = "Account No: ";
+                label = c => $"{c.accountNo} - {(c.consumer_name ?? "").Trim()}";
+                return source.Where(c => (c.accountNo ?? "").Contains(term, StringComparison.OrdinalIgnoreCase))
+                             .OrderBy(c => c.accountNo, cmp).ToList();
+
+            case 2:   // meter no
+                searchName = "Meter No: ";
+                label = c => $"{c.meterno} - {(c.consumer_name ?? "").Trim()} ({c.accountNo})";
+                return source.Where(c => (c.meterno ?? "").Contains(term, StringComparison.OrdinalIgnoreCase))
+                             .OrderBy(c => c.meterno, cmp).ThenBy(c => c.accountNo, cmp).ToList();
+
+            case 4:   // prev account no
+                searchName = "Prev Acct No: ";
+                label = c => $"{(c.prev_account_no ?? "").Trim()} - {(c.consumer_name ?? "").Trim()} ({c.accountNo})";
+                return source.Where(c => (c.prev_account_no ?? "").Contains(term, StringComparison.OrdinalIgnoreCase))
+                             .OrderBy(c => c.prev_account_no, cmp).ThenBy(c => c.accountNo, cmp).ToList();
+
+            default:  // name
+                searchName = "Name: ";
+                label = c => $"{(c.consumer_name ?? "").Trim()} ({c.accountNo})";
+                var tokens = term.Split(new[] { ' ', ',', '.' },
+                    StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (tokens.Length == 0) return new List<Consumers>();
+                return source.Where(c => !string.IsNullOrEmpty(c.consumer_name) &&
+                                         tokens.All(t => c.consumer_name.Contains(t, StringComparison.OrdinalIgnoreCase)))
+                             .OrderBy(c => c.consumer_name.Trim(), cmp).ThenBy(c => c.accountNo, cmp).ToList();
+        }
+    }
+    private void OnNameSearchTextChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (_nameInlineActive) ShowLiveResults(3, e.NewTextValue);
+    }
+
+    private void OnNameSearchCompleted(object? sender, EventArgs e)
+    {
+        string term = (entryNameSearch.Text ?? "").Trim();
+        if (term.Length == 0) return;
+
+        selected_field = 3;
+        HideLive();
+        OnFilterNameSearch(term);     // full list / single hit (reads selected_field synchronously)
+        EndNameInline();
+    }
+
+    private async void OnNameSearchUnfocused(object? sender, FocusEventArgs e)
+    {
+        await Task.Delay(400);        // gives a tap on a live result time to register
+        if (_nameInlineActive && !entryNameSearch.IsFocused) EndNameInline();
     }
     private void OnClickB7(object sender, EventArgs e)
     {
@@ -1712,9 +1910,17 @@ public partial class Reading : ContentPage
 
     private void OnClickPeriod(object sender, EventArgs e)
     {
-        txtCustomEntry.Text = txtCustomEntry.Text + ".";
+        string t = txtCustomEntry.Text ?? "";
+        if (selected_field == 0)
+        {
+            if (t.Contains('.')) return;
+            txtCustomEntry.Text = (t.Length == 0 || t == "-" ? t + "0" : t) + ".";
+        }
+        else
+        {
+            txtCustomEntry.Text = t + ".";
+        }
     }
-
     private void OnClickBackSpace(object sender, EventArgs e)
     {
         if (txtCustomEntry.Text.Length == 0)
@@ -1769,10 +1975,9 @@ public partial class Reading : ContentPage
         var consumer = ConsumerStore.Instance.FindByAccountNo(txtConsumerAcctNo.Text);
         if (consumer == null) return;
 
-        string remark = pickerRemarks.SelectedIndex != -1 ? (pickerRemarks.SelectedItem?.ToString() ?? "") : "";
+        string remark = CurrentRemark();                                   // CHANGED
         bool remarkNeedsNoReading = remark == "Zero Reading" || remark.Contains("-AM") || remark.Contains("-ANM");
 
-        // when triggered by a remark change, do nothing until a reading was entered
         if (!force && ParseFloat(txtConsumerPresReading.Text) <= 0 && !remarkNeedsNoReading) return;
 
         consumer = await OnInitialComputation(consumer);
@@ -1807,7 +2012,7 @@ public partial class Reading : ContentPage
 
     private async Task<Consumers> OnInitialComputation(Consumers consumer)
     {
-        string remarks = pickerRemarks.SelectedIndex != -1 ? (pickerRemarks.SelectedItem?.ToString() ?? "") : "";
+        string remarks = CurrentRemark();
         float pres = ParseFloat(txtConsumerPresReading.Text);
         float prev = ParseFloat(txtConsumerPrevReading.Text);
 
@@ -2801,12 +3006,16 @@ public partial class Reading : ContentPage
     => await UiGuard.RunAsync("reading-action", SaveReadingAsync);
     private async Task SaveReadingAsync()
     {
-        if (string.IsNullOrEmpty(txtConsumerAcctNo.Text))
-        {
-            return;
-        }
+        if (string.IsNullOrEmpty(txtConsumerAcctNo.Text)) return;
 
-        if (decimal.TryParse(txtConsumerCurrentBill.Text, out decimal bill) && bill == 0)
+        await CommitPendingReadingAsync();
+
+        string remark = CurrentRemark();
+        bool noReadingNeeded = remark == "Zero Reading" || remark.Contains("-AM") || remark.Contains("-ANM");
+
+        bool noBill = decimal.TryParse(txtConsumerCurrentBill.Text, out decimal bill) && bill == 0;
+        bool noReading = string.IsNullOrWhiteSpace(txtConsumerPresReading.Text);
+        if (!noReadingNeeded && (noBill || noReading))
         {
             await ShowWarningAsync("Notice", "Please enter the present reading first.");
             return;
@@ -2817,12 +3026,12 @@ public partial class Reading : ContentPage
         double previous = ParseFloat(txtConsumerPrevReading.Text);
         double usageNow = present - previous;
 
-        bool isPresentLess = present < previous;
+        bool isPresentLess = !noReadingNeeded && present < previous;
         if ((decimal.TryParse(txtConsumerUsage.Text, out decimal Usage) && Usage < 0) || isPresentLess)
         {
             bool confirmUsage = await ShowWarningAsync("NEGATIVE CONSUMPTION!",
-                                                        "Present reading is less than the Previous reading!\n\nDo you want to continue?",
-                                                        "Yes", "No", WarnLevel.Critical);
+                "Present reading is less than the Previous reading!\n\nDo you want to continue?",
+                "Yes", "No", WarnLevel.Critical);
             if (!confirmUsage) return;
 
             bool confirmUsage2x = await ShowWarningAsync("NEGATIVE CONSUMPTION!",
@@ -2834,14 +3043,14 @@ public partial class Reading : ContentPage
                 "Yes", "No");
             if (!confirmUsage2x) return;
         }
-        else
+        else if (!noReadingNeeded)
         {
             strRemarks = UsageAnalysisHelper.GstrUsageAnalysisRemarks(usageNow, Fld2Dob(_averageCons));
             if (strRemarks != "")
             {
                 bool continueEntry = await ShowWarningAsync("VALIDATE CONSUMPTION!",
-                                                                "Current usage is " + strRemarks + "!\n\nDo you want to continue?",
-                                                                "Yes", "No", WarnLevel.Critical);
+                    "Current usage is " + strRemarks + "!\n\nDo you want to continue?",
+                    "Yes", "No", WarnLevel.Critical);
                 if (!continueEntry) return;
             }
         }
@@ -2849,30 +3058,24 @@ public partial class Reading : ContentPage
         bool confirm = await DisplayAlertAsync("Confirm Saving", "Save this transaction?", "Yes", "No");
         if (!confirm) return;
 
-        string selectedRemarks = pickerRemarks.SelectedIndex != -1 ? (pickerRemarks.SelectedItem?.ToString() ?? "") : "";
-
         Consumers? consumer = ConsumerStore.Instance.FindByAccountNo(txtConsumerAcctNo.Text);
         if (consumer == null) return;
 
+        bool userRemark = !string.IsNullOrWhiteSpace(remark) && remark != "Normal Reading" && !IsAutoRemark(remark);
+
         consumer.presreading = ParseFloat(txtConsumerPresReading.Text);
-        consumer.remarks = (strRemarks != "" && string.IsNullOrEmpty(selectedRemarks)) ? strRemarks : selectedRemarks;
+        consumer.remarks = userRemark ? remark : strRemarks;     // "" = normal reading (printed as "Normal Reading")
 
         dbService = new DBService();
         bool isSaveSuccess;
         SetBusy(true, "Saving...");
         try { isSaveSuccess = await dbService.ConsumerUpdateItemToDatabase(consumer); }
         finally { SetBusy(false); }
+
         if (isSaveSuccess)
         {
             ConsumerStore.Instance.MarkBilled(consumer);
-
-            int selectedItem = pickerBillingFilter.SelectedIndex;
-            if (selectedItem == 0)
-                UpdateSummaryCount();
-            else if (selectedItem == 1)
-                UpdateSummaryCount();
-            else
-                UpdateSummaryCount();
+            UpdateSummaryCount();
 
             if (MyDeviceInfo.currentPrintConfig != null)
             {
@@ -2881,10 +3084,7 @@ public partial class Reading : ContentPage
                 {
                     string output;
                     SetBusy(true, "Printing, please wait...");
-                    try
-                    {
-                        output = await DoPrintBill(consumer);
-                    }
+                    try { output = await DoPrintBill(consumer); }
                     finally { SetBusy(false); }
 
                     if (output != "Done printing.")
