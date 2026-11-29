@@ -117,6 +117,7 @@ public partial class Reading : ContentPage
 
         ScreenAdjustment();
         HookFitLabels();
+        DockKeypadIfLarge();
     }
     // ---------- numeric pad ----------
     private void AppendDigit(char d)
@@ -133,22 +134,45 @@ public partial class Reading : ContentPage
     // OnClickOk: cases 1 and 2 were identical
     private async void OnClickOk(object sender, EventArgs e)
     {
-        gridNumericPad.IsVisible = false;
-        gridDetails.IsEnabled = true;
-        if (string.IsNullOrEmpty(txtCustomEntry.Text)) return;
+        string entry = txtCustomEntry.Text;
+        int field = selected_field;
+        ClosePad();
 
-        if (selected_field == 0)
+        if (!string.IsNullOrEmpty(entry))
         {
-            txtConsumerPresReading.Text = ParseFloat(txtCustomEntry.Text).ToString();
-            await RecomputeCurrentAsync(force: true);
+            if (field == 0)
+            {
+                _editLabel = null;                       // committed: nothing to restore
+                txtConsumerPresReading.Text = ParseFloat(entry).ToString();
+                await RecomputeCurrentAsync(force: true);
+            }
+            else
+            {
+                OnFilterNameSearch(entry);
+            }
         }
-        else
-        {
-            OnFilterNameSearch(txtCustomEntry.Text);   // account no / meter no
-        }
+
+        ResetPadToReading();
         btnSave.Focus();
     }
 
+    private void OnClickCancel(object sender, EventArgs e)
+    {
+        ClosePad();
+        ResetPadToReading();      // restores the field's previous text
+    }
+
+    private void OnAcctNoTapped(object sender, EventArgs e)
+        => OpenPad(1, "SEARCH BY: ACCOUNT NO\n" + ListTitle(pickerBillingFilter.SelectedIndex), "Enter Account No", "");
+
+    private void OnPrevAcctNoTapped(object sender, EventArgs e)
+        => OpenPad(4, "SEARCH BY: PREV ACCT NO\n" + ListTitle(pickerBillingFilter.SelectedIndex), "Enter Prev Acct No", "");
+
+    private void OnMeterNoTapped(object sender, EventArgs e)
+        => OpenPad(2, "SEARCH BY: METER NO\n" + ListTitle(pickerBillingFilter.SelectedIndex), "Enter Meter No", "");
+
+    private void OnPresReadingTapped(object sender, EventArgs e)
+        => OpenPad(0, "Prev. Reading : " + (txtConsumerPrevReading.Text ?? "").Trim(), " ", txtConsumerPresReading.Text);
     // ---------- hardware keys ----------
 #if ANDROID
     private static readonly Dictionary<string, char> DigitKeys = new()
@@ -180,7 +204,7 @@ public partial class Reading : ContentPage
         if (_searchPromptOpen || _warningOpen) return;
         string key = keyCode.ToString();
 
-        if (gridNumericPad.IsVisible)
+        if (PadActive)
         {
             if (DigitKeys.TryGetValue(key, out char d)) AppendDigit(d);
             else if (key == "Del") OnClickBackSpace(btnDel, EventArgs.Empty);
@@ -264,6 +288,7 @@ public partial class Reading : ContentPage
         txtConsumerTotalBill.Text = "0.00";
         pickerRemarks.SelectedIndex = -1;
         UpdateNavButtons();
+        ResetPadToReading(false);
     }
     private void ScreenAdjustment() => ApplyScreenScale();
     private const double TextBoost = 1.10;
@@ -547,26 +572,22 @@ public partial class Reading : ContentPage
             term = await DisplayPromptAsync(
                 "Search by Name",
                 ListTitle(pickerBillingFilter.SelectedIndex) + "\nEnter at least 3 characters of the consumer name:",
-                accept: "Search",
-                cancel: "Cancel",
-                maxLength: 50,
-                keyboard: Keyboard.Text);
+                accept: "Search", cancel: "Cancel", maxLength: 50, keyboard: Keyboard.Text);
         }
-        finally
-        {
-            _searchPromptOpen = false;
-        }
+        finally { _searchPromptOpen = false; }
 
-        if (string.IsNullOrWhiteSpace(term)) return;
+        if (string.IsNullOrWhiteSpace(term)) { ResetPadToReading(false); return; }
 
         term = term.Trim();
         if (term.Length < 3)
         {
+            ResetPadToReading(false);
             await DisplayAlertAsync("Notice", "Please enter at least 3 characters.", "Ok");
             return;
         }
 
         OnFilterNameSearch(term);
+        ResetPadToReading(false);
     }
     private async void OnConsumerLoad(string parameter)
     {
@@ -847,6 +868,7 @@ public partial class Reading : ContentPage
             FitName();
             FitAddress();
             UpdateNavButtons();
+            ResetPadToReading(false);
         }
         catch (Exception ex)
         {
@@ -1403,7 +1425,202 @@ public partial class Reading : ContentPage
         //await Navigation.PushAsync(new ReadingConsumers());
         await Navigation.PopOnceAsync();
     }
+    // ---------- docked keypad (large screens) ----------
+    private const double LargeScreenMinHeightDp = 700;
+    private const double LargeScreenMinWidthDp = 360;
+    private const double CompactReserveDp = 460;   // approx. dp used by everything except the 4 key rows. Raise it if a scrollbar still appears.
+    private static bool IsLargeScreen =>
+        MyDeviceInfo.device_height >= LargeScreenMinHeightDp &&
+        MyDeviceInfo.device_width >= LargeScreenMinWidthDp;
 
+    private bool _padDocked;
+    private bool _padEngaged;
+    private bool PadActive => _padDocked ? _padEngaged : gridNumericPad.IsVisible;
+
+    private Label? _editLabel;       // field currently being typed into (docked mode)
+    private string? _editBackup;     // its text before editing, restored on Reset
+
+    private Label? LabelForField(int f) => f switch
+    {
+        0 => txtConsumerPresReading,
+        1 => txtConsumerAcctNo,
+        2 => txtConsumerMeterNo,
+        4 => txtConsumerPrevAcctNo,
+        _ => null
+    };
+    private void DockKeypadIfLarge()
+    {
+        if (!IsLargeScreen) return;
+
+        (gridNumericPad.Parent as Layout)?.Remove(gridNumericPad);
+
+        gridNumericPad.BackgroundColor = Colors.Transparent;
+        gridNumericPad.ZIndex = 0;
+        gridNumericPad.IsVisible = true;
+        gridNumericPad.IsEnabled = true;
+        gridNumericPad.Margin = new Thickness(0, 2, 0, 0);
+
+        if (gridNumericPad.Children.OfType<Border>().FirstOrDefault() is Border padCard)
+        {
+            padCard.Margin = new Thickness(0);
+            padCard.Padding = new Thickness(2);
+        }
+
+        // no title, no entry box: the tapped field itself shows what is typed
+        lblPadMode.IsVisible = false;
+        if (txtCustomEntry.Parent is Border entryBorder) entryBorder.IsVisible = false;
+
+        btnCancel.Text = "Reset";
+        detailsStack.Add(gridNumericPad);
+        _padDocked = true;
+
+        ApplyCompactScale();
+
+        // mirror whatever the keypad types into the active field
+        txtCustomEntry.TextChanged += (_, e) =>
+        {
+            if (!_padDocked) return;
+            var lbl = LabelForField(selected_field);
+            if (lbl == null) return;
+            string t = e.NewTextValue ?? "";
+            lbl.Text = (selected_field == 0 && t.Length == 0) ? " " : t;
+        };
+
+        ResetPadToReading(false);
+    }
+    private void ApplyCompactScale()
+    {
+        double h = MyDeviceInfo.device_height;
+        double padH = Math.Clamp((h - CompactReserveDp) / 4.0 - 4, 30, 54);
+
+        void Set(string k, double v) => Resources[k] = v;
+        // ---- sizes (DynamicResource in XAML) ----
+        Set("FsCaption", 13);
+        Set("FsBody", 13);
+        Set("FsValue", 16);
+        Set("FsTotal", 20);
+        Set("FsPad", 22);
+        Set("FieldH", 28);
+        Set("PadH", padH);
+        Set("CmdH", 38);
+
+        // NEW: top bar, seq no, navigation buttons, options icon
+        Set("FsTop", 16);
+        Set("FsTitle", 14);
+        Set("FsSeq", 15);
+        Set("FsPadMode", 14);
+        Set("NavIcon", 36);
+        Set("OptIcon", 32);
+        Set("TopH", 40);
+
+        topBar.Padding = new Thickness(8, 2);
+        topBar.ColumnSpacing = 4;
+        detailsStack.Spacing = 2;
+        detailsStack.Padding = new Thickness(0, 2, 0, 0);
+        seqGrid.Margin = new Thickness(2, 0);
+        navButtons.Spacing = 8;
+        identityGrid.Margin = new Thickness(2, 0);
+        identityGrid.RowSpacing = 1;
+        identityGrid.ColumnSpacing = 2;
+        identityGrid.ColumnDefinitions[0].Width = new GridLength(58);
+        bandBorder.Padding = new Thickness(3);
+        bandStack.Spacing = 2;
+        totalGrid.ColumnSpacing = 3;
+        totalGrid.ColumnDefinitions[0].Width = new GridLength(58);
+        remarksGrid.ColumnSpacing = 3;
+        remarksGrid.ColumnDefinitions[0].Width = new GridLength(58);
+        gridDetails.RowSpacing = 2;
+        gridDetails.Padding = new Thickness(2);
+        gridCommands.ColumnSpacing = 4;
+
+        if (txtConsumerTotalBill.Parent is Border tb) tb.MinimumHeightRequest = 28;
+
+        foreach (var b in gridButtons.Children.OfType<Button>())
+            b.Margin = new Thickness(2);
+        btnok.FontSize = 16;
+        btnCancel.FontSize = 12;
+    }
+    private void ApplyHighlight()
+    {
+        foreach (var l in new[] { txtConsumerAcctNo, txtConsumerMeterNo, txtConsumerPresReading, txtConsumerPrevAcctNo })
+            if (l.Parent is Border b)
+            {
+                b.ClearValue(Border.StrokeProperty);
+                b.ClearValue(Border.StrokeThicknessProperty);
+            }
+
+        if (!_padDocked) return;
+        if (LabelForField(selected_field)?.Parent is Border ab)
+        {
+            ab.Stroke = new SolidColorBrush(Colors.Orange);
+            ab.StrokeThickness = 3;
+        }
+    }
+    private void RestoreEdit()
+    {
+        if (_editLabel != null) _editLabel.Text = _editBackup;
+        _editLabel = null;
+    }
+    /// Docked mode: back to "type the present reading". restore=false keeps what is on screen (use after loading a record).
+    private void ResetPadToReading(bool restore = true)
+    {
+        if (!_padDocked) return;
+
+        if (restore) RestoreEdit(); else _editLabel = null;
+
+        _padEngaged = false;
+        selected_field = 0;
+        _editLabel = txtConsumerPresReading;
+        _editBackup = txtConsumerPresReading.Text;
+        txtCustomEntry.Text = (txtConsumerPresReading.Text ?? "").Trim();
+        ApplyHighlight();
+    }
+
+    private void OpenPad(int field, string mode, string placeholder, string initial)
+    {
+        if (_padDocked)
+        {
+            // tapping the Pres Reading field while already on it: just keep typing
+            if (field == 0 && selected_field == 0 && _editLabel == txtConsumerPresReading)
+            {
+                _padEngaged = true;
+                ApplyHighlight();
+                return;
+            }
+
+            RestoreEdit();
+            selected_field = field;
+            _padEngaged = true;
+
+            var lbl = LabelForField(field);
+            _editLabel = lbl;
+            _editBackup = lbl?.Text;
+
+            txtCustomEntry.Text = initial;
+            if (field != 0 && lbl != null) lbl.Text = initial;   // clear the field while searching
+            ApplyHighlight();
+            return;
+        }
+
+        // small screen: overlay as before
+        selected_field = field;
+        SetPadMode(mode, placeholder);
+        txtCustomEntry.Text = initial;
+        _padEngaged = true;
+        gridDetails.IsEnabled = false;
+        gridNumericPad.IsVisible = true;
+        gridNumericPad.IsEnabled = true;
+    }
+
+    private void ClosePad()
+    {
+        _padEngaged = false;
+        if (!_padDocked)
+        {
+            gridNumericPad.IsVisible = false;
+            gridDetails.IsEnabled = true;
+        }
+    }
     private void OnClickB7(object sender, EventArgs e)
     {
         txtCustomEntry.Text = txtCustomEntry.Text == "0" && selected_field == 0 ? "7" : txtCustomEntry.Text + "7";
@@ -1515,51 +1732,7 @@ public partial class Reading : ContentPage
         }
     }
 
-    private void OnAcctNoTapped(object sender, EventArgs e)
-    {
-        gridDetails.IsEnabled = false;
-        selected_field = 1;
-        SetPadMode("SEARCH BY: ACCOUNT NO\n" + ListTitle(pickerBillingFilter.SelectedIndex), "Enter Account No");
-        gridNumericPad.IsVisible = true;
-        gridNumericPad.IsEnabled = true;
-        txtCustomEntry.Text = "";
-    }
-    private void OnPrevAcctNoTapped(object sender, EventArgs e)
-    {
-        gridDetails.IsEnabled = false;
-        selected_field = 4;
-        SetPadMode("SEARCH BY: PREV ACCT NO\n" + ListTitle(pickerBillingFilter.SelectedIndex), "Enter Prev Acct No");
-        gridNumericPad.IsVisible = true;
-        gridNumericPad.IsEnabled = true;
-        txtCustomEntry.Text = "";
-    }
-    private void OnMeterNoTapped(object sender, EventArgs e)
-    {
-        gridDetails.IsEnabled = false;
-        selected_field = 2;
-        SetPadMode("SEARCH BY: METER NO\n" + ListTitle(pickerBillingFilter.SelectedIndex), "Enter Meter No");
-        gridNumericPad.IsVisible = true;
-        gridNumericPad.IsEnabled = true;
-        txtCustomEntry.Text = "";
-    }
 
-    private void OnClickCancel(object sender, EventArgs e)
-    {
-        gridNumericPad.IsVisible = false;
-        gridDetails.IsEnabled = true;
-
-
-    }
-
-    private void OnPresReadingTapped(object sender, EventArgs e)
-    {
-        gridDetails.IsEnabled = false;
-        selected_field = 0;
-        SetPadMode("Prev. Reading : " + (txtConsumerPrevReading.Text ?? "").Trim(), " ");
-        gridNumericPad.IsVisible = true;
-        gridNumericPad.IsEnabled = true;
-        txtCustomEntry.Text = txtConsumerPresReading.Text;
-    }
 
     private void OnFirstRecordTapped(object sender, EventArgs e)
     { if (_hasPrev) OnFirstLastRecord(1, pickerBillingFilter.SelectedIndex); }
@@ -2270,10 +2443,10 @@ public partial class Reading : ContentPage
                 await printer.PrintTextAsync(typeDesc, PrintAlign.Left);
 
             string prevAcctNo = (consumer.prev_account_no ?? "").Trim();
-            await printer.PrintTextAsync(
-                (d.MVWD || d.SJWD) ? "AccountNo   : " + consumer.accountNo + "-" + consumer.consumer_type + consumer.metersize :
-                d.PLAWD ? "Account Number : " + prevAcctNo :
-                "AccountNo   : " + consumer.accountNo, PrintAlign.Left, new PrintStyle(High: true));
+            string accountNo = (d.MVWD || d.SJWD) ? "AccountNo   : " + consumer.accountNo + "-" + consumer.consumer_type + consumer.metersize
+                                : d.PLAWD ? "Account Number : " + prevAcctNo :
+                                "AccountNo   : " + consumer.accountNo;
+            await printer.PrintTextAsync(accountNo, PrintAlign.Left, new PrintStyle(High: true));
 
             if (d.PLAWD)
                 await printer.PrintTextAsync("New Acct No.   : " + consumer.accountNo, PrintAlign.Left);

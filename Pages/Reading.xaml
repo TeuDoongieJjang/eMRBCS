@@ -363,7 +363,7 @@
         <!-- ============================== NUMERIC PAD (overlay) ============================== -->
         <Grid x:Name="gridNumericPad" IsVisible="False" BackgroundColor="#B3000000" ZIndex="5">
             <Border Style="{StaticResource Card}" Stroke="{StaticResource Brand}" StrokeThickness="2"
-                    HorizontalOptions="Fill" VerticalOptions="Center" Margin="10" Padding="6">
+                    HorizontalOptions="Fill" VerticalOptions="End" Margin="10" Padding="6">
                 <Grid x:Name="gridButtons" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto"
                       ColumnDefinitions="*,*,*,*">
 
@@ -391,13 +391,13 @@
                     <Button x:Name="btnNumber1" Style="{StaticResource PadBtn}" Grid.Row="4" Grid.Column="0" Clicked="OnClickB1" Text="1" />
                     <Button x:Name="btnNumber2" Style="{StaticResource PadBtn}" Grid.Row="4" Grid.Column="1" Clicked="OnClickB2" Text="2" />
                     <Button x:Name="btnNumber3" Style="{StaticResource PadBtn}" Grid.Row="4" Grid.Column="2" Clicked="OnClickB3" Text="3" />
-                    <Button x:Name="btnok"      Style="{StaticResource PadBtn}" Grid.Row="4" Grid.Column="3" Clicked="OnClickOk" Text="OK" FontSize="18"
+                    <Button x:Name="btnok"      Style="{StaticResource PadBtn}" Grid.Row="5" Grid.Column="3" Clicked="OnClickOk" Text="OK" FontSize="18"
                             BackgroundColor="{StaticResource Brand}" />
 
                     <Button x:Name="btnNumber0" Style="{StaticResource PadBtn}" Grid.Row="5" Grid.Column="0" Clicked="OnClickB0" Text="0" />
                     <Button x:Name="btnPeriod"  Style="{StaticResource PadBtn}" Grid.Row="5" Grid.Column="1" Clicked="OnClickPeriod" Text="." />
                     <Button x:Name="btnDash"    Style="{StaticResource PadBtn}" Grid.Row="5" Grid.Column="2" Clicked="OnClickDash" Text="-" />
-                    <Button x:Name="btnCancel"  Style="{StaticResource PadBtn}" Grid.Row="5" Grid.Column="3" Clicked="OnClickCancel" Text="Back" FontSize="13" />
+                    <Button x:Name="btnCancel"  Style="{StaticResource PadBtn}" Grid.Row="4" Grid.Column="3" Clicked="OnClickCancel" Text="Back" FontSize="13" />
                 </Grid>
             </Border>
         </Grid>
