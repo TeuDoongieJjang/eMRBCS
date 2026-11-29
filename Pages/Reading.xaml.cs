@@ -19,6 +19,24 @@ namespace eMRBCS.Pages;
 public sealed record SearchResultItem(int Index, string Text);
 public partial class Reading : ContentPage
 {
+    private int _liveSeq;                 // newest keypad change wins
+    private bool _progText;               // true while code (not the user) changes txtCustomEntry
+    private bool _liveDirty;              // live preview differs from the committed reading
+    private string? _smallBackup;         // small-screen mode: reading before editing
+    private bool _initFilter;
+    private bool _revealed;
+    private string? _fitKey;
+    private static readonly Dictionary<string, (double Fit, double PadH)> FitCache = new();
+
+    private double _lastFit = -1, _lastScaleW, _lastScaleH;
+    private bool _lastScaleDocked;
+
+    private readonly List<Consumers>?[] _orderCache = new List<Consumers>?[3];
+    private List<Consumers>? _orderSrc;
+    private int _orderRev = -1;
+
+    private string _liveTerm = "";
+    private int _liveField = -1, _liveStatus = -1, _liveRev = -1;
     private List<Consumers> _liveMatches = new();
     private DateTime _fieldTapAt = DateTime.MinValue;   // ignores the outside-tap that comes with a field tap
     private bool _fitting, _fitQueued;
@@ -113,19 +131,38 @@ public partial class Reading : ContentPage
     public Reading()
     {
         InitializeComponent();
+        rootGrid.Opacity = 0;                 // invisible until the first fit is done
+
+        _initFilter = true;                   // setting the picker must NOT load a record yet
         InitializePickers();
+        _initFilter = false;
+
         btnPrint.IsEnabled = pickerBillingFilter.SelectedIndex != 0;
         chkPrintOn.IsChecked = false;
 
         HookFitLabels();
-        DockKeypadIfLarge();     // decides _padDocked first, because the scaling depends on it
+        DockKeypadIfLarge();
+        txtCustomEntry.TextChanged += OnPadTextLive;
         HookOutsideTaps();
 
         ApplyResponsive();
 
         SizeChanged += (_, _) => ApplyResponsive();
-        mainGrid.SizeChanged += (_, _) => QueueFit();   // real usable size (status/nav bars excluded)
+        mainGrid.SizeChanged += (_, _) => QueueFit();
     }
+
+    private void RevealOnce()
+    {
+        if (_revealed) return;
+        _revealed = true;
+        rootGrid.Opacity = 1;
+    }
+    private void SetRes(string key, object value)
+    {
+        if (Resources.TryGetValue(key, out var cur) && object.Equals(cur, value)) return;   // no invalidation if unchanged
+        Resources[key] = value;
+    }
+
     private void ApplyResponsive(bool force = false)
     {
         double w = Width > 0 ? Width : MyDeviceInfo.device_width;
@@ -136,7 +173,7 @@ public partial class Reading : ContentPage
 
         if (_padDocked)
         {
-            if (!FitToScreen()) ApplyScale(1.0);   // real size not known yet -> mainGrid.SizeChanged refits
+            if (!FitToScreen(force)) ApplyScale(1.0);
         }
         else
             ApplyScale(1.0);
@@ -152,50 +189,81 @@ public partial class Reading : ContentPage
     private double NeededHeight(double width)
         => ((IView)mainGrid).Measure(width, double.PositiveInfinity).Height;
 
-    /// Docked (big screen) mode: find the largest scale at which the whole page fits the height. No scrolling.
-    private bool FitToScreen()
+    /// Docked (big screen) mode. Normal record loads cost ONE measure at most.
+    private bool FitToScreen(bool force = false)
     {
         if (!_padDocked || _fitting) return false;
         double w = mainGrid.Width, h = mainGrid.Height;
         if (w <= 0 || h <= 0) return false;
 
+        string key = $"{Math.Round(w)}x{Math.Round(h)}|{(gridOptions.IsVisible ? 1 : 0)}";
         _fitting = true;
         try
         {
-            double best = 1.0;
-            ApplyScale(1.0);
-            if (NeededHeight(w) > h)
-            {
-                double lo = 0.5, hi = 1.0;
-                for (int i = 0; i < 7; i++)
-                {
-                    double mid = (lo + hi) / 2;
-                    ApplyScale(mid);
-                    if (NeededHeight(w) <= h) lo = mid; else hi = mid;
-                }
-                best = lo;
-                ApplyScale(best);
-            }
+            // same layout as the last fit: only check that the current content still fits
+            if (!force && key == _fitKey)
+                return NeededHeight(w) <= h + 0.5 || FullFit(w, h, key, store: false);
 
-            // spare height -> taller keypad keys (4 rows), capped so the keys never look huge
-            double spare = h - NeededHeight(w);
-            if (spare > 4 && Resources.TryGetValue("PadH", out var pv) && pv is double padH)
+            // this screen was solved before (an earlier Reading page): reuse it, verify with one measure
+            if (!force && FitCache.TryGetValue(key, out var c))
             {
-                double maxPad = Math.Max(padH, 58 * Math.Max(_k, 1));
-                double add = Math.Clamp(spare / 4 - 1, 0, maxPad - padH);
-                if (add > 0.5) Resources["PadH"] = Math.Round(padH + add, 1);
+                ApplyScale(c.Fit);
+                SetRes("PadH", c.PadH);
+                _fitKey = key;
+                if (NeededHeight(w) <= h + 0.5) return true;
             }
-            return true;
+            return FullFit(w, h, key, store: !FitCache.ContainsKey(key));
         }
         finally { _fitting = false; }
     }
+    private bool FullFit(double w, double h, string key, bool store)
+    {
+        double best = 1.0;
+        ApplyScale(1.0, force: true, fitLabels: false);
+        if (NeededHeight(w) > h)
+        {
+            double lo = 0.5, hi = 1.0;
+            for (int i = 0; i < 7; i++)
+            {
+                double mid = (lo + hi) / 2;
+                ApplyScale(mid, force: true, fitLabels: false);   // labels are fitted once, at the end
+                if (NeededHeight(w) <= h) lo = mid; else hi = mid;
+            }
+            best = lo;
+        }
+        ApplyScale(best, force: true, fitLabels: true);
+        for (int i = 0; i < 4 && best > 0.5 && NeededHeight(w) > h + 0.5; i++)
+        {
+            best *= 0.97;                                          // label wrapping needed a bit more room
+            ApplyScale(best, force: true, fitLabels: true);
+        }
+
+        // spare height -> taller keypad keys (4 rows), capped
+        double spare = h - NeededHeight(w);
+        if (spare > 4 && Resources.TryGetValue("PadH", out var pv) && pv is double padH)
+        {
+            double maxPad = Math.Max(padH, 58 * Math.Max(_k, 1));
+            double add = Math.Clamp(spare / 4 - 1, 0, maxPad - padH);
+            if (add > 0.5) SetRes("PadH", Math.Round(padH + add, 1));
+        }
+
+        _fitKey = key;
+        if (store && Resources.TryGetValue("PadH", out var fp) && fp is double finalPad)
+            FitCache[key] = (best, finalPad);
+        return true;
+    }
 
     /// fit = 1.0 -> designed size for this screen; < 1 shrinks everything proportionally.
-    private void ApplyScale(double fit)
+    private void ApplyScale(double fit, bool force = false, bool fitLabels = true)
     {
-        double w = Width > 0 ? Width : MyDeviceInfo.device_width;     // dp
-        double h = Height > 0 ? Height : MyDeviceInfo.device_height;  // dp
+        double w = Width > 0 ? Width : MyDeviceInfo.device_width;
+        double h = Height > 0 ? Height : MyDeviceInfo.device_height;
         if (w <= 0 || h <= 0) return;
+
+        if (!force && Math.Abs(fit - _lastFit) < 0.0005 && Math.Abs(w - _lastScaleW) < 0.5
+            && Math.Abs(h - _lastScaleH) < 0.5 && _lastScaleDocked == _padDocked)
+            return;                                              // nothing changed: zero work
+        _lastFit = fit; _lastScaleW = w; _lastScaleH = h; _lastScaleDocked = _padDocked;
 
         // designed for 320 x 533 dp (Honeywell EDA51K)
         double raw = Math.Min(w / 320.0, h / 533.0);
@@ -204,65 +272,39 @@ public partial class Reading : ContentPage
         double g = raw <= 1.0 ? 1.0 : Math.Pow(Math.Clamp(raw, 1.0, 2.2), 1.25);
         double sp = (_padDocked ? 1 + (g - 1) * 0.5 : g) * fit;
 
-        void Set(string key, double baseValue) => Resources[key] = Math.Round(baseValue * k, 1);
+        void Set(string key, double baseValue) => SetRes(key, Math.Round(baseValue * k, 1));
         double S(double baseValue) => Math.Round(baseValue * sp, 1);
 
-        // ---- sizes (DynamicResource in XAML) ----
-        Set("FsCaption", 13);
-        Set("FsBody", 13);
-        Set("FsValue", 16);
-        Set("FsTotal", 20);
-        Set("FsPad", 22);
-        Set("FsPadEntry", 26);
-        Set("FsPadSmall", 13);
-        Set("FsCmd", 15);
-        Set("FieldH", 28);
-        Set("TotalH", 36);
-        Set("CmdH", 38);
-        Set("FsTop", 16);
-        Set("FsTitle", 14);
-        Set("FsSeq", 13);
-        Set("FsPadMode", 14);
-        Set("NavIcon", 32);
-        Set("OptIcon", 32);
-        Set("TopH", 40);
-        Set("FsWarnIcon", 44);
-        Set("FsWarnTitle", 20);
-        Set("FsWarnMsg", 16);
-        Set("FsBusy", 16);
-        Set("FsSearchHdr", 15);
-        Set("FsSearchSub", 12);
-        Set("FsSearchRow", 14);
-        Set("FsLive", 13);
+        Set("FsCaption", 13); Set("FsBody", 13); Set("FsValue", 16); Set("FsTotal", 20);
+        Set("FsPad", 22); Set("FsPadEntry", 26); Set("FsPadSmall", 13); Set("FsCmd", 15);
+        Set("FieldH", 28); Set("TotalH", 36); Set("CmdH", 38);
+        Set("FsTop", 16); Set("FsTitle", 14); Set("FsSeq", 13); Set("FsPadMode", 14);
+        Set("NavIcon", 32); Set("OptIcon", 32); Set("TopH", 40);
+        Set("FsWarnIcon", 44); Set("FsWarnTitle", 20); Set("FsWarnMsg", 16); Set("FsBusy", 16);
+        Set("FsSearchHdr", 15); Set("FsSearchSub", 12); Set("FsSearchRow", 14); Set("FsLive", 13);
 
-        Resources["LiveRowH"] = Math.Round(13 * k * 1.5 + 16, 1);
-        Resources["PadMargin"] = new Thickness(Math.Max(1.5, Math.Round(2.5 * sp, 1)));
-        Resources["PadH"] = _padDocked ? Math.Round(Math.Max(26, 44 * k), 1) : Math.Round(44 * k, 1);
+        SetRes("LiveRowH", Math.Round(13 * k * 1.5 + 16, 1));
+        SetRes("PadMargin", new Thickness(Math.Max(1.5, Math.Round(2.5 * sp, 1))));
+        SetRes("PadH", _padDocked ? Math.Round(Math.Max(26, 44 * k), 1) : Math.Round(44 * k, 1));
 
-        // ---- spacing / padding / margin ----
         double capCol = Math.Round(66 * k, 1);
 
         topBar.Padding = new Thickness(S(10), S(3));
         topBar.ColumnSpacing = S(5);
-
         detailsStack.Spacing = S(3);
         detailsStack.Padding = new Thickness(0, S(2), 0, 0);
         seqGrid.Margin = new Thickness(S(3), 0);
         navButtons.Spacing = S(10);
-
         identityGrid.Margin = new Thickness(S(3), 0);
         identityGrid.RowSpacing = S(2);
         identityGrid.ColumnSpacing = S(2);
         identityGrid.ColumnDefinitions[0].Width = new GridLength(capCol);
-
         bandBorder.Padding = new Thickness(S(3));
         bandStack.Spacing = S(3);
-
         totalGrid.ColumnSpacing = S(3);
         totalGrid.ColumnDefinitions[0].Width = new GridLength(capCol);
         remarksGrid.ColumnSpacing = S(3);
         remarksGrid.ColumnDefinitions[0].Width = new GridLength(capCol);
-
         gridDetails.RowSpacing = S(3);
         gridDetails.Padding = new Thickness(S(3));
         gridCommands.ColumnSpacing = S(5);
@@ -270,9 +312,7 @@ public partial class Reading : ContentPage
         if (_padDocked && gridNumericPad.Children.OfType<Border>().FirstOrDefault() is Border padCard)
             padCard.Padding = new Thickness(S(2));
 
-        // name/address font was set from code, so refresh it with the new body size
-        FitName();
-        FitAddress();
+        if (fitLabels) { FitName(); FitAddress(); }
     }
 
     // ---------- numeric pad ----------
@@ -298,6 +338,7 @@ public partial class Reading : ContentPage
         {
             if (field == 0)
             {
+                _liveDirty = false;
                 _editLabel = null;                       // committed: nothing to restore
                 txtConsumerPresReading.Text = ParseFloat(entry).ToString();
                 await RecomputeCurrentAsync(force: true);
@@ -313,10 +354,14 @@ public partial class Reading : ContentPage
         btnSave.Focus();
     }
 
-    private void OnClickCancel(object sender, EventArgs e)
+    private async void OnClickCancel(object sender, EventArgs e)
     {
+        bool wasReading = selected_field == 0;
         ClosePad();
-        ResetPadToReading();      // restores the field's previous text
+        if (!_padDocked && wasReading && _smallBackup != null)
+            txtConsumerPresReading.Text = _smallBackup;                // small screen: old reading back
+        ResetPadToReading();                                           // docked: restores the old reading
+        if (wasReading) await RefreshAfterCancelAsync();
     }
 
     private void OnAcctNoTapped(object sender, EventArgs e)
@@ -383,10 +428,9 @@ public partial class Reading : ContentPage
     }
 #endif
 
-    protected override async void OnAppearing()
+    protected override void OnAppearing()
     {
         base.OnAppearing();
-        await Task.Delay(100);
 #if ANDROID
         MessagingCenter.Unsubscribe<object, Android.Views.Keycode>(this, "KeyDown");
         MessagingCenter.Subscribe<object, Android.Views.Keycode>(this, "KeyDown", OnHardwareKey);
@@ -397,6 +441,10 @@ public partial class Reading : ContentPage
             OnConsumerLoad(ConsumerRecords.acctNo);
         }
         btnSave.Focus();
+
+        // layout is ready here: fit once, then show
+        Dispatcher.Dispatch(() => { FitToScreen(); RevealOnce(); });
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(500), RevealOnce);   // safety net
     }
 
     // ---------- shared helpers ----------
@@ -496,30 +544,41 @@ public partial class Reading : ContentPage
     /// Small screens: wrap to 2 lines, shrink the font until it fits (floor = 72%),
     /// below that it simply wraps to more lines. Big screens: normal font, unlimited lines.
     /// Text is never truncated.
+    private sealed class FitMemo { public string? Text; public double W, Base, Size; }
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Label, FitMemo> _fitMemo = new();
+
     private static void FitLabel(Label lbl, double baseSize)
     {
         lbl.LineBreakMode = LineBreakMode.WordWrap;
         lbl.MaxLines = -1;
-        lbl.FontSize = baseSize;
-
-        if (!IsSmallScreen) return;
 
         double w = lbl.Width;
-        if (w <= 0 || string.IsNullOrEmpty(lbl.Text)) return;
+        if (!IsSmallScreen || w <= 0 || string.IsNullOrEmpty(lbl.Text))
+        {
+            lbl.FontSize = baseSize;
+            return;
+        }
 
+        var m = _fitMemo.GetOrCreateValue(lbl);
+        if (m.Text == lbl.Text && Math.Abs(m.W - w) < 0.5 && Math.Abs(m.Base - baseSize) < 0.01)
+        {
+            lbl.FontSize = m.Size;                               // same text/width/size: no measuring
+            return;
+        }
+
+        lbl.FontSize = baseSize;
         double min = Math.Floor(baseSize * 0.72);
         for (double size = baseSize; ; size -= 0.5)
         {
             lbl.FontSize = size;
-
             lbl.MaxLines = 2;
             double h2 = ((IView)lbl).Measure(w, double.PositiveInfinity).Height;
             lbl.MaxLines = -1;
             double hAll = ((IView)lbl).Measure(w, double.PositiveInfinity).Height;
-
-            if (hAll <= h2 + 1 || size <= min) break;   // fits in 2 lines, or smallest allowed size reached
+            if (hAll <= h2 + 1 || size <= min) break;
         }
-        // MaxLines stays -1, so at the minimum size any overflow goes to a 3rd line instead of being cut
+
+        m.Text = lbl.Text; m.W = w; m.Base = baseSize; m.Size = lbl.FontSize;
     }
     //    protected override async void OnAppearing()
     //    {
@@ -625,7 +684,57 @@ public partial class Reading : ContentPage
     //        btnSave.Focus();
     //    }
 
+    private void ShowBlankBill()
+    {
+        txtConsumerUsage.Text = " ";
+        txtConsumerCurrentBill.Text = "0.00";
+        txtConsumerTotalBill.Text = "0.00";
+    }
 
+    private async void OnPadTextLive(object? sender, TextChangedEventArgs e)
+    {
+        if (_progText || selected_field != 0) return;                 // only the Present Reading field
+        if (!_padDocked && !gridNumericPad.IsVisible) return;
+        if (string.IsNullOrWhiteSpace(txtConsumerAcctNo.Text)) return;
+
+        string t = (e.NewTextValue ?? "").Trim();
+        int seq = ++_liveSeq;
+        _liveDirty = true;
+        txtConsumerPresReading.Text = t.Length == 0 ? " " : t;        // also needed on small screens
+
+        await Task.Delay(30);                                          // debounce fast tapping
+        if (seq != _liveSeq) return;
+
+        string remark = CurrentRemark();
+        bool noReadingNeeded = remark == "Zero Reading" || remark.Contains("-AM") || remark.Contains("-ANM");
+        bool partial = t.Length == 0 || t == "-" || t == ".";
+
+        if (!noReadingNeeded && (partial || ParseFloat(t) <= 0))
+        {
+            ShowBlankBill();
+            return;
+        }
+
+        await RecomputeCurrentAsync(force: true, seq: seq);
+        if (seq == _liveSeq) _lastCommitted = t;                       // Save will not compute it again
+    }
+
+    /// After Cancel/Reset: the old reading is back, so show its bill again.
+    private async Task RefreshAfterCancelAsync()
+    {
+        if (!_liveDirty) return;
+        _liveDirty = false;
+        int seq = ++_liveSeq;
+
+        string remark = CurrentRemark();
+        bool noReadingNeeded = remark == "Zero Reading" || remark.Contains("-AM") || remark.Contains("-ANM");
+        if (!noReadingNeeded && ParseFloat(txtConsumerPresReading.Text) <= 0)
+        {
+            ShowBlankBill();
+            return;
+        }
+        await RecomputeCurrentAsync(force: true, seq: seq);
+    }
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
@@ -828,16 +937,31 @@ public partial class Reading : ContentPage
     { if (_hasNext) OnFirstLastRecord(0, pickerBillingFilter.SelectedIndex); }
     private List<Consumers> Ordered(int status)
     {
-        var src = ConsumerRecords.lstconsumers.Where(c => c.status == status);
+        var src = ConsumerRecords.lstconsumers ?? new List<Consumers>();
+        int rev = ConsumerStore.Instance.Revision;          // bumped by MarkBilled / ResetAsync
+        if (!ReferenceEquals(src, _orderSrc) || rev != _orderRev)
+        {
+            Array.Clear(_orderCache);
+            _orderSrc = src;
+            _orderRev = rev;
+        }
+        if (status < 0 || status >= _orderCache.Length) return new List<Consumers>();
+        return _orderCache[status] ??= BuildOrdered(src, status);
+    }
 
-        if (status == 1)   // billed: newest first (stack order)
-            return src.Select(c => (c, d: MOA.ParseBillDate(c.billdate)))
+    private static List<Consumers> BuildOrdered(List<Consumers> src, int status)
+    {
+        if (status == 1)   // billed: newest first. Dates are parsed once per rebuild, not per navigation
+            return src.Where(c => c.status == 1)
+                      .Select(c => (c, d: MOA.ParseBillDate(c.billdate)))
                       .OrderByDescending(x => x.d)
                       .ThenByDescending(x => x.c.accountID)
                       .Select(x => x.c)
                       .ToList();
 
-        return src.OrderBy(c => c.seqno).ThenBy(c => c.accountID).ToList();
+        return src.Where(c => c.status == status)
+                  .OrderBy(c => c.seqno).ThenBy(c => c.accountID)
+                  .ToList();
     }
     private bool _hasPrev, _hasNext;
 
@@ -936,6 +1060,7 @@ public partial class Reading : ContentPage
         {
             if (consumer == null) return;
             _lastCommitted = null;
+            _liveDirty = false; _liveSeq++;
             lblRecordNo.Text = "SeqNo: " + consumer.seqno;
             selected_idno = consumer.accountID;
             selected_seqno = consumer.seqno;
@@ -1622,6 +1747,7 @@ public partial class Reading : ContentPage
     private void HideLive()
     {
         if (!liveResults.IsVisible && _liveMatches.Count == 0) return;
+        _liveTerm = "";
         liveResults.IsVisible = false;
         liveResults.TranslationY = 0;
         _liveCorrection = 0;
@@ -1639,8 +1765,15 @@ public partial class Reading : ContentPage
             HideLive();
             return;
         }
+        int status = pickerBillingFilter.SelectedIndex;
+        int rev = ConsumerStore.Instance.Revision;
+        // typing one more character can only SHRINK the result: filter the previous matches instead of everyone
+        var pool = (_liveTerm.Length > 0 && field == _liveField && status == _liveStatus && rev == _liveRev
+                    && term.StartsWith(_liveTerm, StringComparison.OrdinalIgnoreCase))
+                   ? _liveMatches : null;
 
-        var matches = FindMatches(field, term, out var label, out _);
+        var matches = FindMatches(field, term, out var label, out _, pool);
+        _liveField = field; _liveStatus = status; _liveRev = rev; _liveTerm = term;
         _liveMatches = matches;
         lstLive.ItemsSource = matches.Select((c, i) => new SearchResultItem(i, label(c))).ToList();
 
@@ -1687,6 +1820,7 @@ public partial class Reading : ContentPage
 
     private void PlaceLive(Border anchor, int count)
     {
+        bool wasVisible = liveResults.IsVisible;
         var (x, y) = PosInRoot(anchor);
         double top = y + anchor.Height - LiveOverlapDp;
         double keypadTop = PosInRoot(gridNumericPad).Y;
@@ -1708,8 +1842,11 @@ public partial class Reading : ContentPage
         liveResults.Margin = new Thickness(x, 0, 0, 0);
         liveResults.TranslationY = top + _liveCorrection;
 
-        Dispatcher.Dispatch(() => CorrectLive(anchor));
-        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(40), () => CorrectLive(anchor));
+        if (!wasVisible)
+        {
+            Dispatcher.Dispatch(() => CorrectLive(anchor));
+            Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(40), () => CorrectLive(anchor));
+        }
     }
 
     /// Measures where the popup REALLY is and moves it so its top edge sits exactly on the field's bottom edge.
@@ -1802,7 +1939,9 @@ public partial class Reading : ContentPage
         selected_field = 0;
         _editLabel = txtConsumerPresReading;
         _editBackup = txtConsumerPresReading.Text;
+        _progText = true;
         txtCustomEntry.Text = (txtConsumerPresReading.Text ?? "").Trim();
+        _progText = false;
         ApplyHighlight();
     }
 
@@ -1829,7 +1968,7 @@ public partial class Reading : ContentPage
             _editLabel = lbl;
             _editBackup = lbl?.Text;
 
-            txtCustomEntry.Text = initial;
+            _progText = true; txtCustomEntry.Text = initial; _progText = false;
             if (field != 0 && lbl != null) lbl.Text = initial;
             ApplyHighlight();
             return;
@@ -1837,8 +1976,9 @@ public partial class Reading : ContentPage
 
         // small screen: overlay as before
         selected_field = field;
+        if (field == 0) _smallBackup = txtConsumerPresReading.Text;
         SetPadMode(mode, placeholder);
-        txtCustomEntry.Text = initial;
+        _progText = true; txtCustomEntry.Text = initial; _progText = false;
         _padEngaged = true;
         gridDetails.IsEnabled = false;
         gridNumericPad.IsVisible = true;
@@ -1855,10 +1995,11 @@ public partial class Reading : ContentPage
             gridDetails.IsEnabled = true;
         }
     }
-    private List<Consumers> FindMatches(int field, string term, out Func<Consumers, string> label, out string searchName)
+    private List<Consumers> FindMatches(int field, string term, out Func<Consumers, string> label,
+                                    out string searchName, IEnumerable<Consumers>? pool = null)
     {
         int status = pickerBillingFilter.SelectedIndex;
-        var source = (ConsumerRecords.lstconsumers ?? new List<Consumers>()).Where(c => c.status == status);
+        var source = pool ?? (ConsumerRecords.lstconsumers ?? new List<Consumers>()).Where(c => c.status == status);
         var cmp = StringComparer.OrdinalIgnoreCase;
 
         switch (field)
@@ -2039,6 +2180,17 @@ public partial class Reading : ContentPage
 
     private void OnConsumerTypeChanged(object sender, EventArgs e)
     {
+        if (_initFilter)
+        {
+            int s = pickerBillingFilter.SelectedIndex;
+            if (s >= 0)
+            {
+                lblListTitle.Text = ListTitle(s);
+                btnPrint.IsEnabled = s != 0;
+                UpdateSummaryCount();
+            }
+            return;                              // the tapped consumer is loaded by OnAppearing
+        }
         isFilterChange = true;
         int selectedItem = pickerBillingFilter.SelectedIndex;
         if (selectedItem < 0) return;
@@ -2062,19 +2214,21 @@ public partial class Reading : ContentPage
 
         OnFirstLastRecord(1, pickerBillingFilter.SelectedIndex);
     }
-    private async Task RecomputeCurrentAsync(bool force = false)
+    private async Task RecomputeCurrentAsync(bool force = false, int? seq = null)
     {
         if (string.IsNullOrWhiteSpace(txtConsumerAcctNo.Text)) return;
 
         var consumer = ConsumerStore.Instance.FindByAccountNo(txtConsumerAcctNo.Text);
         if (consumer == null) return;
 
-        string remark = CurrentRemark();                                   // CHANGED
+        string remark = CurrentRemark();
         bool remarkNeedsNoReading = remark == "Zero Reading" || remark.Contains("-AM") || remark.Contains("-ANM");
 
         if (!force && ParseFloat(txtConsumerPresReading.Text) <= 0 && !remarkNeedsNoReading) return;
 
         consumer = await OnInitialComputation(consumer);
+        if (seq.HasValue && seq.Value != _liveSeq) return;             // a newer tap already took over
+
         txtConsumerCurrentBill.Text = consumer.currentbill.ToString("#,##0.00");
         txtConsumerTotalBill.Text = consumer.total_bill.ToString("#,##0.00");
         txtConsumerUsage.Text = FormatQty(consumer.usage);
