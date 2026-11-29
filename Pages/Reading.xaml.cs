@@ -2870,7 +2870,9 @@ public partial class Reading : ContentPage
                     await printer.PrintSeparatorAsync(SeparatorStyle.Broken);
             }
 
-            await printer.PrintRowAsync("Remarks", string.IsNullOrWhiteSpace(consumer.remarks) ? "Normal Reading" : consumer.remarks);
+            //await printer.PrintRowAsync("Remarks", MOA.BillRemark(consumer.remarks));
+            if (!MOA.IsInternalRemark(consumer.remarks))
+                await printer.PrintRowAsync("Remarks", string.IsNullOrWhiteSpace(consumer.remarks) ? "Normal Reading" : consumer.remarks);
             await printer.PrintRowAsync("Meter Reader", consumer.billedby);
             await printer.FeedAsync();
 

@@ -3,6 +3,16 @@ namespace eMRBCS.Global
 {
     public static class MOA
     {
+        /// "Consumer List with Remarks" report, but never on the customer's bill.
+        public static bool IsInternalRemark(string? remarks)
+            => !string.IsNullOrWhiteSpace(remarks)
+               && remarks.Contains("-CM", StringComparison.OrdinalIgnoreCase);
+
+        /// Remark text for the printed bill.
+        public static string BillRemark(string? remarks)
+            => string.IsNullOrWhiteSpace(remarks) || IsInternalRemark(remarks)
+                ? "Normal Reading"
+                : remarks;
         private static readonly string[] BillDateFormats =
         {
             "yyyy-MM-dd hh:mm:ss tt", "yyyy-MM-dd h:mm:ss tt", "yyyy-MM-dd HH:mm:ss",
