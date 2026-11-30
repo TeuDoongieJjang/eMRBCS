@@ -53,6 +53,24 @@
                        HorizontalOptions="Center"
                        Grid.Column="0" Grid.Row="2" />
 
+                <!-- WHAT'S NEW 
+                     v6.5.102 
+                        1. Added delete features in printer configuration.
+                        2. Auto select new printer config on save.
+                     v6.5.103
+                        1. Edit Printer Configuration Formats.
+                     v6.5.104
+                        1. Edit Printer Configuration Formats.
+                        2. Added Name Searching.
+                        3. Improved loading performance.
+                     v6.5.105
+                        1. Redesign the Reading UI.
+                     v6.5.106
+                        1. Added 3 Month demo and full License Activaiton.
+                        2. Added vibrate and sound notification on reading.
+                        3. Redesign the Reading UI with KeyPad at the bottom for bigger screen android phones.
+                -->
+
                 <!-- ===================== NORMAL LOGIN (Device Date -> Login button) ===================== -->
                 <VerticalStackLayout x:Name="loginPanel" Grid.Row="3" Grid.Column="0">
 

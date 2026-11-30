@@ -45,12 +45,15 @@
 		<AndroidPackageFormat>apk</AndroidPackageFormat>
 		<AndroidKeyStore>True</AndroidKeyStore>
 
-		<androidsigningkeystore>emrbcs_app.keystore</androidsigningkeystore>
+		<!--<androidsigningkeystore>emrbcs_app.keystore</androidsigningkeystore>
 		<androidsigningkeyalias>emrbcs_app_alias</androidsigningkeyalias>
 		<androidsigningkeypass>env:android_key_pass</androidsigningkeypass>
-		<androidsigningstorepass>env:android_store_pass</androidsigningstorepass>
+		<androidsigningstorepass>env:android_store_pass</androidsigningstorepass>-->
 
-
+		<AndroidSigningKeyStore>emrbcs_app.keystore</AndroidSigningKeyStore>
+		<AndroidSigningKeyAlias>emrbcs_app_alias</AndroidSigningKeyAlias>
+		<AndroidSigningKeyPass>MLSdev1Keystore</AndroidSigningKeyPass>
+		<AndroidSigningStorePass>MLSdev1Keystore</AndroidSigningStorePass>
 	</PropertyGroup>
 
 	<PropertyGroup Condition="'$(Configuration)|$(TargetFramework)|$(Platform)'=='Debug|net10.0-android|AnyCPU'">

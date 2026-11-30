@@ -2668,6 +2668,17 @@ public partial class Reading : ContentPage
         for (int i = 0; i < decimals; i++) scale *= 10m;
         return Math.Truncate(value * scale) / scale;   // toward zero, so -0.666 -> -0.66
     }
+    /// PLAWD penalty only: hundredths digit 0 = unchanged, 1-2 -> .X0, 3-7 -> .X5, 8-9 -> next .Y0
+    private static decimal RoundPenaltyPLAWD(decimal value, RoundingRule rule)
+    {
+        if (value <= 0m) return 0m;
+        decimal v = RoundMLS(value, rule, 2);              // same 2-decimal step as before
+        long cents = (long)Math.Round(v * 100m);
+        long last = cents % 10;                            // hundredths digit
+        long baseCents = cents - last;
+        long add = last == 0 ? 0 : last <= 2 ? 0 : last <= 7 ? 5 : 10;
+        return (baseCents + add) / 100m;
+    }
 
     // =========================================================================
     // NEW: all money math for DoPrintBill lives here.
@@ -2761,6 +2772,7 @@ public partial class Reading : ContentPage
 
         int penaltyDecimals = d.MVWD ? 1 : 2;          // MVWD keeps 1 decimal on the penalty
         if (penaltyAmount < 0 || consumer.isnopenalty == 1) penaltyAmount = 0m;
+        else if (d.PLAWD) penaltyAmount = RoundPenaltyPLAWD(penaltyAmount, rule);
         else penaltyAmount = RoundMLS(penaltyAmount, rule, penaltyDecimals);
 
         bill.PenaltyAmount = penaltyAmount;
@@ -2934,7 +2946,7 @@ public partial class Reading : ContentPage
                 await printer.PrintTextAsync("COMMODITY CHARGES", PrintAlign.Left, new PrintStyle(Bold: true));
                 foreach (var line in commodityLines)
                 {
-                    string left = line.IsMinimum ? line.Label : $"{line.Label} x {line.Rate:0.00}";
+                    string left = $"{line.Label} x {line.Rate:0.00}";
                     await printer.PrintRowAsync(left, RoundMLS(line.Amount, rule).ToString("#,##0.00"));
                 }
                 await printer.PrintSeparatorAsync(SeparatorStyle.Broken);
