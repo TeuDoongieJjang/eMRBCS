@@ -75,6 +75,7 @@ namespace eMRBCS.Platforms.Android
     // ===================== Bluetooth Classic (SPP) =====================
     internal sealed class SppLink : IPrinterLink
     {
+        internal static string LastGoodMode = "insecure";
         public bool IsAcked => false;
         public string TransportName => "SPP";
         private static readonly UUID SppUuid = UUID.FromString("00001101-0000-1000-8000-00805F9B34FB");
@@ -116,10 +117,22 @@ namespace eMRBCS.Platforms.Android
             thread.Start();
             return tcs.Task;
         }
-        public async Task ConnectAsync(BluetoothDevice device, int timeoutSeconds)
+        public async Task ConnectAsync(BluetoothDevice device, int timeoutSeconds, bool fast = false)
         {
             try { DeviceName = device.Name ?? ""; } catch { }
             var errors = new List<string>();
+            if (fast)   // NEW: single attempt with the method that worked last time
+            {
+                bool ok = LastGoodMode switch
+                {
+                    "secure" => await Try(() => device.CreateRfcommSocketToServiceRecord(SppUuid), errors, "secure", timeoutSeconds),
+                    "channel 1" => await Try(() => CreateFallback(device), errors, "channel 1", timeoutSeconds),
+                    _ => await Try(() => device.CreateInsecureRfcommSocketToServiceRecord(SppUuid), errors, "insecure", timeoutSeconds)
+                };
+                if (ok) return;
+                throw new InvalidOperationException("SPP failed: " + string.Join(" | ", errors));
+            }
+
             if (await Try(() => device.CreateInsecureRfcommSocketToServiceRecord(SppUuid), errors, "insecure", timeoutSeconds)) return;
             if (await Try(() => device.CreateRfcommSocketToServiceRecord(SppUuid), errors, "secure", timeoutSeconds)) return;
             if (await Try(() => CreateFallback(device), errors, "channel 1", timeoutSeconds)) return;
@@ -138,6 +151,7 @@ namespace eMRBCS.Platforms.Android
                 await connect;
                 _socket = socket;
                 _out = socket.OutputStream;
+                LastGoodMode = label;
                 return true;
             }
             catch (Exception ex)
@@ -209,25 +223,23 @@ namespace eMRBCS.Platforms.Android
         private static TaskCompletionSource<bool> NewTcs() =>
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public async Task ConnectAsync(BluetoothDevice device, int timeoutSeconds)
+        public async Task ConnectAsync(BluetoothDevice device, int timeoutSeconds, bool fast = false)
         {
             try { DeviceName = device.Name ?? ""; } catch { }
 
             _ready = NewTcs();
             var ctx = global::Android.App.Application.Context;
-            // TRANSPORT_LE is essential on dual-mode phones (API 23+), otherwise
-            // Android may try BR/EDR and fail on BLE-only printers.
             _gatt = Build.VERSION.SdkInt >= BuildVersionCodes.M
                 ? device.ConnectGatt(ctx, false, this, BluetoothTransports.Le)
                 : device.ConnectGatt(ctx, false, this);
             if (_gatt == null) throw new InvalidOperationException("ConnectGatt returned null.");
 
-            await WithTimeout(_ready.Task, timeoutSeconds + 6, "BLE connect/discovery");
+            await WithTimeout(_ready.Task, fast ? timeoutSeconds : timeoutSeconds + 6, "BLE connect/discovery");
             _connected = true;
             PickCharacteristic();
-            try { _gatt.RequestConnectionPriority(GattConnectionPriority.High); } catch { }
+            if (fast) return;      // NEW: a probe does not need priority or MTU
 
-            // Bigger MTU = fewer packets. Old phones that refuse keep 20-byte chunks.
+            try { _gatt.RequestConnectionPriority(GattConnectionPriority.High); } catch { }
             try
             {
                 _mtu = NewTcs();

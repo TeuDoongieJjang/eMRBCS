@@ -15,10 +15,11 @@ internal sealed class PrinterStatusMonitor
     /// Set false to turn background probing off completely (buttons then only use the config/Bluetooth checks).
     public static bool Enabled = true;
 
-    private const int OnlineEverySec = 15;
-    private const int OfflineEverySec = 6;
-    private const int SettleMs = 800;          // printer needs a moment after a probe disconnects
-    private const int ProbeTimeoutSec = 25;
+    private const int OnlineEverySec = 5;      // was 15
+    private const int OfflineEverySec = 3;     // was 6
+    private const int SettleMs = 800;
+    private const int ProbeTimeoutSec = 6;     // was 25
+    private const int ProbeConnectSec = 3;     // NEW
 
     public event Action<PrinterState>? StatusChanged;   // raised on a background thread
     public PrinterState State { get; private set; } = PrinterState.Unknown;
@@ -136,7 +137,7 @@ internal sealed class PrinterStatusMonitor
     private static async Task<bool> ProbeAsync(string mac)
     {
 #if ANDROID
-        var p = new EscPOScmdPrint { ConnectTimeoutSeconds = 4 };
+        var p = new EscPOScmdPrint { ConnectTimeoutSeconds = ProbeConnectSec, FastProbe = true };
         try
         {
             await p.ConnectAsync(EscPOScmdPrint.NormalizeMacAddress(mac));   // connect only, nothing is sent
@@ -145,8 +146,8 @@ internal sealed class PrinterStatusMonitor
         catch { return false; }
         finally { p.Disconnect(); }
 #else
-        await Task.CompletedTask;
-        return false;
+    await Task.CompletedTask;
+    return false;
 #endif
     }
 

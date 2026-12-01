@@ -6,6 +6,7 @@ using System.Text;
 
 namespace eMRBCS.Platforms.Android
 {
+
     public enum PrinterTransport { Auto, SppOnly, BleOnly }
     public enum PrintAlign { Left, Center, Right }
 
@@ -65,6 +66,7 @@ namespace eMRBCS.Platforms.Android
         public int LogoMaxWidthDots { get; set; } = 0;   // 0 = full paper width
 
         public PrinterTransport Transport { get; set; } = PrinterTransport.Auto;
+        public bool FastProbe { get; set; }
         public int ConnectTimeoutSeconds { get; set; } = 6;
 
         /// <summary>Bytes per Bluetooth write. No delay between writes.</summary>
@@ -179,6 +181,7 @@ namespace eMRBCS.Platforms.Android
             {
                 PrinterTransport.SppOnly => new[] { "spp" },
                 PrinterTransport.BleOnly => new[] { "ble" },
+                _ when FastProbe => bleFirst ? new[] { "ble" } : new[] { "spp" },
                 _ => bleFirst ? new[] { "ble", "spp" } : new[] { "spp", "ble" }
             };
 
@@ -190,13 +193,13 @@ namespace eMRBCS.Platforms.Android
                     if (kind == "spp")
                     {
                         var spp = new SppLink();
-                        await spp.ConnectAsync(device, ConnectTimeoutSeconds);
+                        await spp.ConnectAsync(device, ConnectTimeoutSeconds, FastProbe);
                         _link = spp;
                     }
                     else
                     {
                         var ble = new BleLink();
-                        await ble.ConnectAsync(device, ConnectTimeoutSeconds);
+                        await ble.ConnectAsync(device, ConnectTimeoutSeconds, FastProbe);
                         _link = ble;
                     }
                     DeviceName = _link.DeviceName;
