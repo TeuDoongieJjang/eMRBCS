@@ -19,13 +19,19 @@ public partial class ProductActivation : ContentPage
 
         lblLicenseStatus.Text = st.State switch
         {
-            LicenseState.Activated => "License: ACTIVATED",
-            LicenseState.Demo => $"License: DEMO Version",
-            _ => "License: EXPIRED"
+            LicenseState.Activated => "ACTIVATED",
+            LicenseState.Demo => "DEMO Version",
+            _ => "EXPIRED"
         };
 
-        txtactivation_key.IsEnabled = !activated;
-        btnActivate.IsEnabled = !activated;
+        lblInstruction.Text = activated
+            ? "This copy of eMRBCS is activated."
+            : "To activate your copy, please send the product key to MLS Personnel and request for the activation key at support@microlinesmanila.com";
+
+        // nothing to enter once activated
+        lblActivationCaption.IsVisible = !activated;
+        frmActivationKey.IsVisible = !activated;
+        btnActivate.IsVisible = !activated;
     }
     private async void TapCopyText(object sender, TappedEventArgs e)
     {

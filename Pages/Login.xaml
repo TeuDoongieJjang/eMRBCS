@@ -46,7 +46,7 @@
                        Grid.Column="0" Grid.Row="1" />
 
                 <Label x:Name="lblversion"
-                       Text="v6.5.107"
+                       Text="v6.5.108"
                        FontAttributes="Bold"
                        Margin="10"
                        FontSize="12"
@@ -71,6 +71,9 @@
                         3. Redesign the Reading UI with KeyPad at the bottom for bigger screen android phones.
                      v6.5.107
                         1. Fixed License Activation.
+                     v6.5.108
+                        1. Fixed printing functionalities.
+                        2. Fixed Reading bugs.
                 -->
 
                 <!-- ===================== NORMAL LOGIN (Device Date -> Login button) ===================== -->

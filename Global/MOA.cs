@@ -11,7 +11,7 @@ namespace eMRBCS.Global
         /// Remark text for the printed bill.
         public static string BillRemark(string? remarks)
             => string.IsNullOrWhiteSpace(remarks) || IsInternalRemark(remarks)
-                ? "Normal Reading"
+                ? "Conserve Water"
                 : remarks;
         private static readonly string[] BillDateFormats =
         {

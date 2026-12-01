@@ -314,8 +314,19 @@ public partial class Reading : ContentPage
     }
 
     // ---------- numeric pad ----------
+    private const int MaxReadingDigits = 8;
+
+    /// Present Reading only: true when the entry already holds the maximum number of digits.
+    private bool ReadingFull()
+    {
+        if (selected_field != 0) return false;
+        string t = txtCustomEntry.Text ?? "";
+        return t.Count(char.IsDigit) >= MaxReadingDigits;   // '-' and '.' are not counted
+    }
+
     private void AppendDigit(char d)
     {
+        if (ReadingFull()) return;                          // ignore extra digits
         string t = txtCustomEntry.Text ?? "";
         txtCustomEntry.Text = (t == "0" && selected_field == 0) ? d.ToString() : t + d;
     }
@@ -2094,40 +2105,22 @@ public partial class Reading : ContentPage
         await Task.Delay(400);        // gives a tap on a live result time to register
         if (_nameInlineActive && !entryNameSearch.IsFocused) EndNameInline();
     }
-    private void OnClickB7(object sender, EventArgs e)
-    {
-        txtCustomEntry.Text = txtCustomEntry.Text == "0" && selected_field == 0 ? "7" : txtCustomEntry.Text + "7";
-    }
+    private void OnClickB7(object sender, EventArgs e) => AppendDigit('7');
 
-    private void OnClickB8(object sender, EventArgs e)
-    {
-        txtCustomEntry.Text = txtCustomEntry.Text == "0" && selected_field == 0 ? "8" : txtCustomEntry.Text + "8";
-    }
+    private void OnClickB8(object sender, EventArgs e) => AppendDigit('8');
 
-    private void OnClickB9(object sender, EventArgs e)
-    {
-        txtCustomEntry.Text = txtCustomEntry.Text == "0" && selected_field == 0 ? "9" : txtCustomEntry.Text + "9";
-    }
+    private void OnClickB9(object sender, EventArgs e) => AppendDigit('9');
 
     private void OnClickClear(object sender, EventArgs e)
     {
         txtCustomEntry.Text = "";
     }
 
-    private void OnClickB4(object sender, EventArgs e)
-    {
-        txtCustomEntry.Text = txtCustomEntry.Text == "0" && selected_field == 0 ? "4" : txtCustomEntry.Text + "4";
-    }
+    private void OnClickB4(object sender, EventArgs e) => AppendDigit('4');
 
-    private void OnClickB5(object sender, EventArgs e)
-    {
-        txtCustomEntry.Text = txtCustomEntry.Text == "0" && selected_field == 0 ? "5" : txtCustomEntry.Text + "5";
-    }
+    private void OnClickB5(object sender, EventArgs e) => AppendDigit('5');
 
-    private void OnClickB6(object sender, EventArgs e)
-    {
-        txtCustomEntry.Text = txtCustomEntry.Text == "0" && selected_field == 0 ? "6" : txtCustomEntry.Text + "6";
-    }
+    private void OnClickB6(object sender, EventArgs e) => AppendDigit('6');
 
     private void OnClickDash(object sender, EventArgs e)
     {
@@ -2139,20 +2132,11 @@ public partial class Reading : ContentPage
         txtCustomEntry.Text = txtCustomEntry.Text == "0" && selected_field == 0 ? "-" : txtCustomEntry.Text + "-";
     }
 
-    private void OnClickB1(object sender, EventArgs e)
-    {
-        txtCustomEntry.Text = txtCustomEntry.Text == "0" && selected_field == 0 ? "1" : txtCustomEntry.Text + "1";
-    }
+    private void OnClickB1(object sender, EventArgs e) => AppendDigit('1');
 
-    private void OnClickB2(object sender, EventArgs e)
-    {
-        txtCustomEntry.Text = txtCustomEntry.Text == "0" && selected_field == 0 ? "2" : txtCustomEntry.Text + "2";
-    }
+    private void OnClickB2(object sender, EventArgs e) => AppendDigit('2');
 
-    private void OnClickB3(object sender, EventArgs e)
-    {
-        txtCustomEntry.Text = txtCustomEntry.Text == "0" && selected_field == 0 ? "3" : txtCustomEntry.Text + "3";
-    }
+    private void OnClickB3(object sender, EventArgs e) => AppendDigit('3');
 
     //private async void OnClickOk(object sender, EventArgs e)
     //{
@@ -2178,10 +2162,7 @@ public partial class Reading : ContentPage
     //    }
     //    btnSave.Focus();
     //}
-    private void OnClickB0(object sender, EventArgs e)
-    {
-        txtCustomEntry.Text = txtCustomEntry.Text == "0" && selected_field == 0 ? "0" : txtCustomEntry.Text + "0";
-    }
+    private void OnClickB0(object sender, EventArgs e) => AppendDigit('0');
 
     private void OnClickPeriod(object sender, EventArgs e)
     {
@@ -3105,9 +3086,10 @@ public partial class Reading : ContentPage
                     await printer.PrintSeparatorAsync(SeparatorStyle.Broken);
             }
 
-            //await printer.PrintRowAsync("Remarks", MOA.BillRemark(consumer.remarks));
-            if (!MOA.IsInternalRemark(consumer.remarks))
-                await printer.PrintRowAsync("Remarks", string.IsNullOrWhiteSpace(consumer.remarks) ? "Normal Reading" : consumer.remarks);
+
+            await printer.PrintRowAsync("Remarks", MOA.BillRemark(consumer.remarks));
+            //if (!MOA.IsInternalRemark(consumer.remarks))
+            //    await printer.PrintRowAsync("Remarks", string.IsNullOrWhiteSpace(consumer.remarks) ? "Normal Reading" : consumer.remarks);
             await printer.PrintRowAsync("Meter Reader", consumer.billedby);
             await printer.FeedAsync();
 

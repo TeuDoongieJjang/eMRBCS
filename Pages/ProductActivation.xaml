@@ -122,7 +122,7 @@
                Grid.Column="0"
                Placeholder="#########"
                Margin="10,5,0,0"
-               FontSize="12"
+               FontSize="16"
                VerticalOptions="Center"
                HorizontalOptions="Fill">
                             <Entry.GestureRecognizers>
@@ -156,33 +156,25 @@
 
                 <!--#End IP Address -->
 
-                <Label  Grid.Row="5"
-                    Grid.Column="0"
-                    Text="To activate your copy, please send the product key to MLS Personnel and request for the activation key at support@microlinesmanila.com"
-                    Margin="10,5,0,0"
-                    FontSize="14"
-                    VerticalOptions="Start"
-                    HorizontalOptions="Start"/>
+                <!-- the instruction label (was Grid.Row="5") -->
+                <Label x:Name="lblInstruction"
+                       Grid.Row="5"
+                       Grid.Column="0"
+                       Text="To activate your copy, please send the product key to MLS Personnel and request for the activation key at support@microlinesmanila.com"
+                       Margin="10,5,0,0"
+                       FontSize="14"
+                       VerticalOptions="Start"
+                       HorizontalOptions="Start"/>
 
+                <!-- "Activation Key:" caption (Grid.Row="7") -->
+                <Label x:Name="lblActivationCaption" Grid.Row="7" Grid.Column="0"
+                       Text="Activation Key:" Margin="10,15,0,0" FontSize="14"
+                       VerticalOptions="Start" HorizontalOptions="Start"/>
 
-                <!-- Row 3-->
-                <Label  Grid.Row="7"
-                    Grid.Column="0"
-                    Text="Activation Key:"
-                    Margin="10,15,0,0"
-                    FontSize="14"
-                    VerticalOptions="Start"
-                    HorizontalOptions="Start"/>
-
-                <!-- Row 4-->
-                <Frame BorderColor="Gray" CornerRadius="2" Padding="0" Margin="10" Grid.Row="8"
-                        Grid.Column="0">
-                    <Entry  x:Name="txtactivation_key"
-                        Placeholder="#########"
-                        Margin="10,5,0,0"
-                        FontSize="12"
-                        VerticalOptions="Start"                        
-                        HorizontalOptions="Fill"/>
+                <!-- activation key frame (Grid.Row="8") -->
+                <Frame x:Name="frmActivationKey" BorderColor="Gray" CornerRadius="2" Padding="0" Margin="10" Grid.Row="8" Grid.Column="0">
+                    <Entry  x:Name="txtactivation_key" Placeholder="#########" Margin="10,5,0,0"
+                            FontSize="16" VerticalOptions="Start" HorizontalOptions="Fill"/>
                 </Frame>
                 <!--#End Shared Folder -->
 

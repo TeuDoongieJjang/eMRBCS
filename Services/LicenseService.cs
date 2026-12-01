@@ -477,48 +477,35 @@ public sealed class LicenseService
 
 #if ANDROID
 
-    private async Task<bool> AskPermissionAsync(
-        Page page,
-        string key,
-        Func<bool> has,
-        Action launch,
-        string mandatoryMsg,
-        string optionalMsg)
+    private async Task<bool> AskPermissionAsync(Page page, string key, Func<bool> has, Action launch, string mandatoryMsg, string optionalMsg)
     {
         while (!has())
         {
-            bool mandatory = NeedsStorageAccess;
-
-            if (!mandatory && _asked.Contains(key))
-                return false;
+            // First prompt (no external copy found) uses mandatoryMsg,
+            // second prompt (copy found) uses optionalMsg. Both now behave the same.
+            bool firstPrompt = NeedsStorageAccess;
 
             _asked.Add(key);
 
             bool open = await page.DisplayAlertAsync(
                 "Storage Access",
-                mandatory ? mandatoryMsg : optionalMsg,
+                firstPrompt ? mandatoryMsg : optionalMsg,
                 "Open Settings",
-                mandatory ? "Exit" : "Later");
+                "Exit");
 
+            // "Exit", or the dialog dismissed (back button / tap outside) -> close the app
             if (!open)
             {
-                if (mandatory)
-                    LicenseGate.ExitApp();
-
+                LicenseGate.ExitApp();
                 return false;
             }
 
             launch();
 
-            if (await WaitForAsync(
-                has,
-                TimeSpan.FromMinutes(3)))
-            {
+            if (await WaitForAsync(has, TimeSpan.FromMinutes(3)))
                 return true;
-            }
 
-            if (!mandatory)
-                return false;
+            // permission still not granted -> ask again (loop)
         }
 
         return true;
