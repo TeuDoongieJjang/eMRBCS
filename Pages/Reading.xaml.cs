@@ -3195,10 +3195,6 @@ public partial class Reading : ContentPage
         if (string.IsNullOrEmpty(txtConsumerAcctNo.Text)) return;
         string? block = PrinterGuard.GetBlockReason();
         if (block != null) { await DisplayAlertAsync("Print Notice", block, "Ok"); return; }
-        {
-            await DisplayAlertAsync("Print Notice", "No default printer loaded. Please check under Utilities.", "Ok");
-            return;
-        }
 
         if (!await DisplayAlertAsync("Confirm", "Print Selected Transaction?", "Ok", "Cancel")) return;
 

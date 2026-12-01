@@ -83,6 +83,11 @@ public partial class Reports : ContentPage
     {
         await Navigation.PopOnceAsync();
     }
+    private void SetBusy(bool on, string text = "Please wait...")
+    {
+        lblBusy.Text = text;
+        busyOverlay.IsVisible = on;
+    }
     private async void OnPrintClick(object sender, EventArgs e)
     => await UiGuard.RunAsync("report-print", PrintSelectedReportAsync, btnPrint);
     private async Task PrintSelectedReportAsync()
@@ -94,45 +99,46 @@ public partial class Reports : ContentPage
         }
         string? block = PrinterGuard.GetBlockReason();
         if (block != null) { await DisplayAlertAsync("Notice", block, "Ok"); return; }
-        {
-            await DisplayAlertAsync("Notice", "No Printer Configuration loaded.", "Ok");
-            return;
-        }
 
         string printStat;
         dbService = new DBService();
         string printItem = lstReports.SelectedItem.ToString()!;
 
-        switch (printItem)
+        SetBusy(true, "Printing, please wait...");
+        try
         {
-            case "Consumer List with Remarks":
-                {
-                    var list = await dbService.LoadReportConsumerswithRemarks(1);
-                    printStat = list is { Count: > 0 }
-                        ? await DoPrintReportConsumerWithRemarks_EscPOS(list[0], list)
-                        : "No consumer records with remarks found. Nothing to print.";
+            switch (printItem)
+            {
+                case "Consumer List with Remarks":
+                    {
+                        var list = await dbService.LoadReportConsumerswithRemarks(1);
+                        printStat = list is { Count: > 0 }
+                            ? await DoPrintReportConsumerWithRemarks_EscPOS(list[0], list)
+                            : "No consumer records with remarks found. Nothing to print.";
+                        break;
+                    }
+                case "Billed Consumers":
+                    {
+                        var list = await dbService.LoadReportConsumersToList(1);
+                        printStat = list is { Count: > 0 }
+                            ? await DoPrintBilledSummary_EscPOS(list[0], list)
+                            : "No billed consumers found. Nothing to print.";
+                        break;
+                    }
+                case "Unbilled Consumers":
+                    {
+                        var list = await dbService.LoadReportUnbilledConsumers(1);
+                        printStat = list is { Count: > 0 }
+                            ? await DoPrintUnbilled_EscPOS(list[0], list)
+                            : "No unbilled consumers found. Nothing to print.";
+                        break;
+                    }
+                default:
+                    printStat = "Unknown report selection.";
                     break;
-                }
-            case "Billed Consumers":
-                {
-                    var list = await dbService.LoadReportConsumersToList(1);
-                    printStat = list is { Count: > 0 }
-                        ? await DoPrintBilledSummary_EscPOS(list[0], list)
-                        : "No billed consumers found. Nothing to print.";
-                    break;
-                }
-            case "Unbilled Consumers":
-                {
-                    var list = await dbService.LoadReportUnbilledConsumers(1);
-                    printStat = list is { Count: > 0 }
-                        ? await DoPrintUnbilled_EscPOS(list[0], list)
-                        : "No unbilled consumers found. Nothing to print.";
-                    break;
-                }
-            default:
-                printStat = "Unknown report selection.";
-                break;
+            }
         }
+        finally { SetBusy(false); }
 
         if (!string.IsNullOrWhiteSpace(printStat))
             await DisplayAlertAsync("Notice", printStat, "Ok");
@@ -474,7 +480,6 @@ public partial class Reports : ContentPage
         }
 
     }
-
     //private async void ReadImgToBase64String()
     //{
     //    byte[] imageBytes;

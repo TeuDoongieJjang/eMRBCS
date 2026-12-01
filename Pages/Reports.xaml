@@ -4,101 +4,109 @@
              x:Class="eMRBCS.Pages.Reports"
              NavigationPage.HasNavigationBar="False"
              Title="Reports">
-    <ScrollView>
-        <VerticalStackLayout>
-            <Grid>
-                <!--Title Bar-->
-                <Grid VerticalOptions="Start" 
-                    ZIndex="1">
+    <Grid>
+        <ScrollView>
+            <VerticalStackLayout>
+                <Grid>
+                    <!--Title Bar-->
+                    <Grid VerticalOptions="Start" 
+                        ZIndex="1">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <BoxView Color="#3269cd"
+                             HorizontalOptions="FillAndExpand"
+                             VerticalOptions="FillAndExpand"
+                             HeightRequest="70" 
+                             Grid.Row="0"
+                             Grid.Column="0"/>
+
+                        <AbsoluteLayout Grid.Row="0"
+                            Grid.Column="0">
+                            <Image Source="menuicons/prev.png"                      
+                                 AbsoluteLayout.LayoutBounds="10,10"
+                                 HeightRequest="50" 
+                                 WidthRequest="50" >
+                                <Image.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="TapImgBack" />
+                                </Image.GestureRecognizers>
+                            </Image>
+                            <Label 
+                                Text="Reports"
+                                TextColor="White"
+                                FontSize="18"
+                                AbsoluteLayout.LayoutBounds="70,20"
+                                VerticalOptions="Start"
+                                HorizontalOptions="Start"/>
+                        </AbsoluteLayout>
+                    </Grid>
+                    <!--End of Title Bar-->
+                </Grid>
+
+                <!--Report List-->
+                <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />                       
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <AbsoluteLayout Grid.Row="0"
+                        Grid.Column="1">
+                        <Rectangle Fill="#3269cd"   
+                            WidthRequest="200"
+                            HeightRequest="40"
+                            AbsoluteLayout.LayoutBounds="10,10"
+                            RadiusX="0"
+                            RadiusY="10" />
+                        <Label TextColor="White"             
+                            Text="Available Reports"
+                            AbsoluteLayout.LayoutBounds="20,15"                            
+                            Margin="10,5,0,0"                 
+                            FontSize="14" />
+                    </AbsoluteLayout>
+                </Grid>
+                <Grid Margin="0,10,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-
-                    <BoxView Color="#3269cd"
-                         HorizontalOptions="FillAndExpand"
-                         VerticalOptions="FillAndExpand"
-                         HeightRequest="70" 
-                         Grid.Row="0"
-                         Grid.Column="0"/>  
-
-                    <AbsoluteLayout Grid.Row="0"
-                        Grid.Column="0">
-                        <Image Source="menuicons/prev.png"                      
-                             AbsoluteLayout.LayoutBounds="10,10"
-                             HeightRequest="50" 
-                             WidthRequest="50" >
-                            <Image.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="TapImgBack" />
-                            </Image.GestureRecognizers>
-                        </Image>
-                        <Label 
-                            Text="Reports"
-                            TextColor="White"
-                            FontSize="18"
-                            AbsoluteLayout.LayoutBounds="70,20"
-                            VerticalOptions="Start"
-                            HorizontalOptions="Start"/>
-                    </AbsoluteLayout>
-                </Grid>
-                <!--End of Title Bar-->               
-                
-            </Grid>
-            <!--Report List-->
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                
-                <AbsoluteLayout Grid.Row="0"
-                    Grid.Column="1">
-                    <Rectangle Fill="#3269cd"   
-                        WidthRequest="200"
-                        HeightRequest="40"
-                        AbsoluteLayout.LayoutBounds="10,10"
-                        RadiusX="0"
-                        RadiusY="10" />
-                    <Label TextColor="White"             
-                        Text="Available Reports"
-                        AbsoluteLayout.LayoutBounds="20,15"                            
-                        Margin="10,5,0,0"                 
-                        FontSize="14" />
-                </AbsoluteLayout>
-            </Grid>
-            <Grid Margin="0,10,0,0">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <ListView ItemTemplate="{StaticResource StringItemTemplate}" x:Name="lstReports" 
-                    Grid.Row="0" Grid.Column="0">
-
-                </ListView>
-                <Button x:Name="btnPrint"
-                    Clicked="OnPrintClick"
-                    Margin="20"
+                    <ListView ItemTemplate="{StaticResource StringItemTemplate}" x:Name="lstReports" 
+                        Grid.Row="0" Grid.Column="0">
+                    </ListView>
+                    <Button x:Name="btnPrint"
+                        Clicked="OnPrintClick"
+                        Margin="20"
                         BackgroundColor="#3269cd"
                         Text="Print"
-                    Grid.Row="1" Grid.Column="0">
+                        Grid.Row="1" Grid.Column="0">
+                    </Button>
+                </Grid>
+                <!--End of List-->
+            </VerticalStackLayout>
+        </ScrollView>
 
-                </Button>
-            </Grid>
-            <!--End of List-->
-        </VerticalStackLayout>
-    </ScrollView>
-    
+        <!-- ============================== BUSY OVERLAY ============================== -->
+        <Grid x:Name="busyOverlay" IsVisible="False" BackgroundColor="#99000000" ZIndex="10">
+            <VerticalStackLayout VerticalOptions="Center" HorizontalOptions="Center" Spacing="12">
+                <ActivityIndicator IsRunning="True" Color="White" WidthRequest="56" HeightRequest="56" />
+                <Label x:Name="lblBusy" Text="Please wait..." TextColor="White" FontSize="16"
+                       FontAutoScalingEnabled="False" HorizontalTextAlignment="Center" />
+            </VerticalStackLayout>
+        </Grid>
+    </Grid>
 </ContentPage>
