@@ -25,6 +25,7 @@ namespace eMRBCS
                     {
                         eMRBCS.Services.ApkInstaller.OnActivityResumed();
                         eMRBCS.Services.ServerStatusMonitor.Instance.RequestCheck();
+                        eMRBCS.Services.PrinterStatusMonitor.Instance.RequestCheck();
                     }));
             });
 #endif

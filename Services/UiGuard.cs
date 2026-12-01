@@ -62,7 +62,17 @@ internal static class PrintGate
     {
         if (Interlocked.Exchange(ref _busy, 1) == 1)
             return "Printer is busy. Please wait for the current print to finish.";
-        try { return await print(); }
-        finally { Interlocked.Exchange(ref _busy, 0); }
+        try
+        {
+            await PrinterStatusMonitor.Instance.BeginPrintAsync();   // NEW: no probe while we print
+            string r = await print();
+            PrinterStatusMonitor.Instance.ReportPrintResult(r);      // NEW: success/failed connect updates status
+            return r;
+        }
+        finally
+        {
+            PrinterStatusMonitor.Instance.EndPrint();
+            Interlocked.Exchange(ref _busy, 0);
+        }
     }
 }

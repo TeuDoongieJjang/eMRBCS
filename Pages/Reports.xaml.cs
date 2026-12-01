@@ -10,6 +10,13 @@ namespace eMRBCS.Pages;
 
 public partial class Reports : ContentPage
 {
+    private IDispatcherTimer? _printerTimer;
+    private void UpdatePrintButton()
+    {
+        bool ok = PrinterGuard.GetUnavailableReason() == null;
+        btnPrint.IsEnabled = ok;
+        btnPrint.Text = (!ok && PrinterGuard.GetBlockReason() == null) ? "Print (printer offline)" : "Print";
+    }
     DBService dbService;
 
     string profiles;
@@ -25,17 +32,35 @@ public partial class Reports : ContentPage
 
     }
 
+    private void OnPrinterStatusChanged(PrinterState s) => MainThread.BeginInvokeOnMainThread(UpdatePrintButton);
+    private void OnPrinterTick(object? s, EventArgs e) => UpdatePrintButton();
+
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        UpdatePrintButton();
+
+        PrinterStatusMonitor.Instance.StatusChanged -= OnPrinterStatusChanged;
+        PrinterStatusMonitor.Instance.StatusChanged += OnPrinterStatusChanged;
+        PrinterStatusMonitor.Instance.Start();
+
+        _printerTimer ??= Dispatcher.CreateTimer();
+        _printerTimer.Interval = TimeSpan.FromSeconds(3);
+        _printerTimer.Tick -= OnPrinterTick;
+        _printerTimer.Tick += OnPrinterTick;
+        _printerTimer.Start();
+
         await Task.Delay(100);
+        string? reason = PrinterGuard.GetBlockReason();   // offline is shown on the button, not as a popup
+        if (reason != null) await DisplayAlertAsync("Notice", reason, "Ok");
+    }
 
-        if (MyDeviceInfo.currentPrintConfig == null)
-        {
-            await DisplayAlertAsync("Notice", "No Printer Configuration loaded.", "Ok");
-            btnPrint.IsEnabled = false;
-        }
-
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        _printerTimer?.Stop();
+        PrinterStatusMonitor.Instance.StatusChanged -= OnPrinterStatusChanged;
+        PrinterStatusMonitor.Instance.Stop();
     }
 
     private async void LoadReports()
@@ -67,7 +92,8 @@ public partial class Reports : ContentPage
             await DisplayAlertAsync("Notice", "Please select a report to print.", "Ok");
             return;
         }
-        if (MyDeviceInfo.currentPrintConfig == null)
+        string? block = PrinterGuard.GetBlockReason();
+        if (block != null) { await DisplayAlertAsync("Notice", block, "Ok"); return; }
         {
             await DisplayAlertAsync("Notice", "No Printer Configuration loaded.", "Ok");
             return;
@@ -112,7 +138,10 @@ public partial class Reports : ContentPage
             await DisplayAlertAsync("Notice", printStat, "Ok");
     }
     public Task<string> DoPrintUnbilled_EscPOS(Consumers c, List<Consumers> l)
-    => PrintGate.RunAsync(() => DoPrintUnbilled_EscPOSCore(c, l));
+    {
+        string? block = PrinterGuard.GetBlockReason();
+        return block != null ? Task.FromResult(block) : PrintGate.RunAsync(() => DoPrintUnbilled_EscPOSCore(c, l));
+    }
     public async Task<string> DoPrintUnbilled_EscPOSCore(Consumers consumer, List<Consumers> consumers)
     {
         if (consumer == null)
@@ -150,8 +179,8 @@ public partial class Reports : ContentPage
         var printer = new EscPOScmdPrint { Profile = paper };
         try
         {
-            string macAddress = EscPOScmdPrint.NormalizeMacAddress(MyDeviceInfo.currentPrintConfig.bluetooth_address);
-            await printer.ConnectAndPrepareAsync(macAddress);
+            string? connErr = await PrinterGuard.TryConnectAsync(printer, MyDeviceInfo.currentPrintConfig.bluetooth_address);
+            if (connErr != null) return connErr;
             //await printer.AlignAsync(PrintAlign.Left);   // we do alignment ourselves
 
             // ---- LOGO ----
@@ -225,7 +254,10 @@ public partial class Reports : ContentPage
         return result;
     }
     public Task<string> DoPrintBilledSummary_EscPOS(Consumers c, List<Consumers> l)
-    => PrintGate.RunAsync(() => DoPrintBilledSummary_EscPOSCore(c, l));
+    {
+        string? block = PrinterGuard.GetBlockReason();
+        return block != null ? Task.FromResult(block) : PrintGate.RunAsync(() => DoPrintBilledSummary_EscPOSCore(c, l));
+    }
     public async Task<string> DoPrintBilledSummary_EscPOSCore(Consumers consumer, List<Consumers> consumers)
     {
         if (consumer == null)
@@ -261,8 +293,8 @@ public partial class Reports : ContentPage
         var printer = new EscPOScmdPrint { Profile = paper };
         try
         {
-            string macAddress = EscPOScmdPrint.NormalizeMacAddress(MyDeviceInfo.currentPrintConfig.bluetooth_address);
-            await printer.ConnectAndPrepareAsync(macAddress);
+            string? connErr = await PrinterGuard.TryConnectAsync(printer, MyDeviceInfo.currentPrintConfig.bluetooth_address);
+            if (connErr != null) return connErr;
             //await printer.AlignAsync(PrintAlign.Left);
 
             // ---- LOGO ----
@@ -334,7 +366,10 @@ public partial class Reports : ContentPage
         return result;
     }
     public Task<string> DoPrintReportConsumerWithRemarks_EscPOS(Consumers c, List<Consumers> l)
-    => PrintGate.RunAsync(() => DoPrintReportConsumerWithRemarks_EscPOSCore(c, l));
+    {
+        string? block = PrinterGuard.GetBlockReason();
+        return block != null ? Task.FromResult(block) : PrintGate.RunAsync(() => DoPrintReportConsumerWithRemarks_EscPOSCore(c, l));
+    }
     public async Task<string> DoPrintReportConsumerWithRemarks_EscPOSCore(Consumers consumer, List<Consumers> consumers)
     {
         if (consumer == null)
@@ -370,8 +405,8 @@ public partial class Reports : ContentPage
         var printer = new EscPOScmdPrint { Profile = paper };
         try
         {
-            string macAddress = EscPOScmdPrint.NormalizeMacAddress(MyDeviceInfo.currentPrintConfig.bluetooth_address);
-            await printer.ConnectAndPrepareAsync(macAddress);
+            string? connErr = await PrinterGuard.TryConnectAsync(printer, MyDeviceInfo.currentPrintConfig.bluetooth_address);
+            if (connErr != null) return connErr;
             //await printer.AlignAsync(PrintAlign.Left);
 
             // ---- LOGO ----

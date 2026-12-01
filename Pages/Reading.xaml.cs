@@ -139,7 +139,7 @@ public partial class Reading : ContentPage
         InitializePickers();
         _initFilter = false;
 
-        btnPrint.IsEnabled = pickerBillingFilter.SelectedIndex != 0;
+        UpdatePrintButton();
         chkPrintOn.IsChecked = false;
 
         HookFitLabels();
@@ -436,6 +436,7 @@ public partial class Reading : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        StartPrinterWatch();
 #if ANDROID
         MessagingCenter.Unsubscribe<object, Android.Views.Keycode>(this, "KeyDown");
         MessagingCenter.Subscribe<object, Android.Views.Keycode>(this, "KeyDown", OnHardwareKey);
@@ -744,6 +745,9 @@ public partial class Reading : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        _printerTimer?.Stop();
+        PrinterStatusMonitor.Instance.StatusChanged -= OnPrinterStatusChanged;
+        PrinterStatusMonitor.Instance.Stop();
 #if ANDROID
         MessagingCenter.Unsubscribe<object, Android.Views.Keycode>(this, "KeyDown");
 #endif
@@ -1713,6 +1717,7 @@ public partial class Reading : ContentPage
         //await Navigation.PushAsync(new ReadingConsumers());
         await Navigation.PopOnceAsync();
     }
+
     // ---------- docked keypad (large screens) ----------
     private const double LargeScreenMinHeightDp = 600;
     private const double LargeScreenMinWidthDp = 340;
@@ -2221,7 +2226,7 @@ public partial class Reading : ContentPage
             if (s >= 0)
             {
                 lblListTitle.Text = ListTitle(s);
-                btnPrint.IsEnabled = s != 0;
+                UpdatePrintButton();
                 UpdateSummaryCount();
             }
             return;                              // the tapped consumer is loaded by OnAppearing
@@ -2230,15 +2235,14 @@ public partial class Reading : ContentPage
         int selectedItem = pickerBillingFilter.SelectedIndex;
         if (selectedItem < 0) return;
         ConsumerRecords.consumer_selectedtype = selectedItem;
+        UpdatePrintButton();
         lblListTitle.Text = ListTitle(selectedItem);
         if (selectedItem == 0)
         {
-            btnPrint.IsEnabled = false;
             UpdateSummaryCount();
         }
         else if (selectedItem == 1)
         {
-            btnPrint.IsEnabled = true;
             UpdateSummaryCount();
         }
         else
@@ -2820,6 +2824,34 @@ public partial class Reading : ContentPage
         // every tier row of a type/size carries the same fee
         return rates != null && rates.Count > 0 ? Convert.ToDecimal(rates[0].maintenance_fee) : 0m;
     }
+    private IDispatcherTimer? _printerTimer;
+
+    private void UpdatePrintButton()
+    {
+        bool printerOk = PrinterGuard.GetUnavailableReason() == null;
+        btnPrint.IsEnabled = printerOk && pickerBillingFilter.SelectedIndex > 0;
+        btnPrint.Text = (PrinterStatusMonitor.Instance.State == PrinterState.Offline
+                         && PrinterGuard.GetBlockReason() == null) ? "Print (offline)" : "Print";
+        chkPrintOn.IsEnabled = printerOk;
+        if (!printerOk && chkPrintOn.IsChecked) chkPrintOn.IsChecked = false;
+    }
+
+    private void OnPrinterStatusChanged(PrinterState s) => MainThread.BeginInvokeOnMainThread(UpdatePrintButton);
+
+    private void StartPrinterWatch()
+    {
+        UpdatePrintButton();
+        PrinterStatusMonitor.Instance.StatusChanged -= OnPrinterStatusChanged;   // NEW
+        PrinterStatusMonitor.Instance.StatusChanged += OnPrinterStatusChanged;   // NEW
+        PrinterStatusMonitor.Instance.Start();                                    // NEW
+
+        _printerTimer ??= Dispatcher.CreateTimer();      // still needed: notices Bluetooth being switched off
+        _printerTimer.Interval = TimeSpan.FromSeconds(3);
+        _printerTimer.Tick -= OnPrinterTick;
+        _printerTimer.Tick += OnPrinterTick;
+        _printerTimer.Start();
+    }
+    private void OnPrinterTick(object? s, EventArgs e) => UpdatePrintButton();
     private readonly record struct District(bool SJWD, bool MVWD, bool IWD, bool CWD, bool PLAWD)
     {
         public static District From(string? p)
@@ -2841,7 +2873,12 @@ public partial class Reading : ContentPage
         ("[MVWD]",  new[] { "Pantay Daya,Vigan City,IlocosSur", "TIN 000-566-175-000 Non-VAT", "Tel. No. 077-674-0870" }),
         ("[PLAWD]", new[] { "Poblacion,Plaridel,Bulacan", "NON VAT Reg. TIN 000-547-793-00000", "Tel. No: 795-01-02" }),
     };
-    public Task<string> DoPrintBill(Consumers consumer) => PrintGate.RunAsync(() => DoPrintBillCore(consumer));
+    public Task<string> DoPrintBill(Consumers consumer)
+    {
+        string? block = PrinterGuard.GetBlockReason();
+        if (block != null) return Task.FromResult(block);
+        return PrintGate.RunAsync(() => DoPrintBillCore(consumer));
+    }
     public async Task<string> DoPrintBillCore(Consumers consumer)
     {
         string result = "";
@@ -2872,6 +2909,8 @@ public partial class Reading : ContentPage
         var printer = new EscPOScmdPrint { Profile = paper };
         try
         {
+            string? connErr = await PrinterGuard.TryConnectAsync(printer, MyDeviceInfo.currentPrintConfig.bluetooth_address);
+            if (connErr != null) return connErr;
             // ---- rates (cached, off the UI thread) ----
             var rates = await new DBService().GetBillrates(consumer.consumer_type, consumer.metersize);
             decimal maintenanceFee = 0m, sewerageRate = 0m;
@@ -2906,8 +2945,7 @@ public partial class Reading : ContentPage
                 discDay == "Sunday" ? billduedate.AddDays(3).ToString("MM/dd/yy") :
                                         billduedate.AddDays(2).ToString("MM/dd/yy");
 
-            string macAddress = EscPOScmdPrint.NormalizeMacAddress(MyDeviceInfo.currentPrintConfig.bluetooth_address);
-            await printer.ConnectAndPrepareAsync(macAddress);
+
 
             // ================= LOGO + HEADER =================
             await printer.WriteLogoAsync(logoBytes, widthFraction: 1.0);
@@ -3155,7 +3193,8 @@ public partial class Reading : ContentPage
     private async Task PrintBillAsync()
     {
         if (string.IsNullOrEmpty(txtConsumerAcctNo.Text)) return;
-        if (MyDeviceInfo.currentPrintConfig == null)
+        string? block = PrinterGuard.GetBlockReason();
+        if (block != null) { await DisplayAlertAsync("Print Notice", block, "Ok"); return; }
         {
             await DisplayAlertAsync("Print Notice", "No default printer loaded. Please check under Utilities.", "Ok");
             return;
@@ -3176,21 +3215,18 @@ public partial class Reading : ContentPage
 
     private async void OnCheckPrint(object sender, CheckedChangedEventArgs e)
     {
-        if (chkPrintOn.IsChecked)
+        if (e.Value)
         {
-            if (MyDeviceInfo.currentPrintConfig != null)
+            string? reason = PrinterGuard.GetUnavailableReason();
+            if (reason != null)
             {
-                isPrintOn = true;
+                chkPrintOn.IsChecked = false;
+                await DisplayAlertAsync("Print Notice", reason, "Ok");
+                return;
             }
-            else
-            {
-                await DisplayAlertAsync("Print Notice", "No default printer loaded. Please check under Utilities.", "Ok");
-            }
+            isPrintOn = true;
         }
-        else
-        {
-            isPrintOn = false;
-        }
+        else isPrintOn = false;
     }
 
     // =========================================================================
@@ -3370,7 +3406,14 @@ public partial class Reading : ContentPage
             ConsumerStore.Instance.MarkBilled(consumer);
             UpdateSummaryCount();
 
-            if (MyDeviceInfo.currentPrintConfig != null)
+            string? printBlock = PrinterGuard.GetUnavailableReason();
+            if (printBlock != null)
+            {
+                // printer unusable: no prompt, no loading, no printing. Only tell the user if Auto Print was on.
+                if (isPrintOn)
+                    await ShowWarningAsync("Print Notice", "The reading was saved but NOT printed.\n\n" + printBlock);
+            }
+            else
             {
                 bool toPrint = isPrintOn ? true : await DisplayAlertAsync("Confirm", "Print Transaction?", "Yes", "No");
                 if (toPrint)

@@ -407,7 +407,11 @@ public partial class PrinterConfig : ContentPage
     }
 
 
-    public Task<string> DoEscPOS_Print() => PrintGate.RunAsync(DoEscPOS_PrintCore);
+    public Task<string> DoEscPOS_Print()
+    {
+        string? block = PrinterGuard.GetBlockReason();
+        return block != null ? Task.FromResult(block) : PrintGate.RunAsync(DoEscPOS_PrintCore);
+    }
 
     public async Task<string> DoEscPOS_PrintCore()
     {
@@ -439,10 +443,8 @@ public partial class PrinterConfig : ContentPage
         try
         {
             // dilate every glyph
-            string mac = EscPOScmdPrint.NormalizeMacAddress(MyDeviceInfo.currentPrintConfig.bluetooth_address);
-            // ESC 7 heat-time method (works on most Epson-compatible printers)
-
-            await printer.ConnectAndPrepareAsync(mac);
+            string? connErr = await PrinterGuard.TryConnectAsync(printer, MyDeviceInfo.currentPrintConfig.bluetooth_address);
+            if (connErr != null) return connErr;
 
             //await printer.AlignAsync(PrintAlign.Left);      // we do alignment ourselves
 
