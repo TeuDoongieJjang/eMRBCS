@@ -106,6 +106,22 @@ internal sealed class PrinterStatusMonitor
             catch (OperationCanceledException) { break; }
         }
     }
+    public async Task<PrinterState> CheckNowAsync()
+    {
+        PrinterState result;
+
+        try
+        {
+            result = await CheckOnceAsync(CancellationToken.None);
+        }
+        catch
+        {
+            result = PrinterState.Offline;
+        }
+
+        Publish(result);
+        return result;
+    }
 
     private async Task<PrinterState> CheckOnceAsync(CancellationToken ct)
     {

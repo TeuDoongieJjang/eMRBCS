@@ -15,7 +15,7 @@ public partial class Reports : ContentPage
     {
         bool ok = PrinterGuard.GetUnavailableReason() == null;
         btnPrint.IsEnabled = ok;
-        btnPrint.Text = (!ok && PrinterGuard.GetBlockReason() == null) ? "Print (printer offline)" : "Print";
+        btnPrint.Text = (!ok && PrinterGuard.GetBlockReason() == null) ? "Printer(Off)" : "Print";
     }
     DBService dbService;
 

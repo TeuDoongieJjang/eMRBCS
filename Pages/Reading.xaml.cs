@@ -2899,7 +2899,7 @@ public partial class Reading : ContentPage
         bool printerOk = PrinterGuard.GetUnavailableReason() == null;
         btnPrint.IsEnabled = printerOk && pickerBillingFilter.SelectedIndex > 0;
         btnPrint.Text = (PrinterStatusMonitor.Instance.State == PrinterState.Offline
-                         && PrinterGuard.GetBlockReason() == null) ? "Print (offline)" : "Print";
+                         && PrinterGuard.GetBlockReason() == null) ? "Printer(Off)" : "Print";
         chkPrintOn.IsEnabled = printerOk;
         if (!printerOk && chkPrintOn.IsChecked) chkPrintOn.IsChecked = false;
     }
@@ -3498,10 +3498,7 @@ public partial class Reading : ContentPage
             ConsumerStore.Instance.MarkBilled(consumer);
             UpdateSummaryCount();
 
-            // No-bill transactions are never printed.
-            // This includes -NB and Disconnected remarks.
-
-            if (!noBill)
+            if (!noBill && chkPrintOn.IsEnabled)
             {
                 bool toPrint = isPrintOn
                     ? true
