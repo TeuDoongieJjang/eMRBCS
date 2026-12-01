@@ -21,6 +21,7 @@ namespace eMRBCS.Pages;
 public sealed record SearchResultItem(int Index, string Text);
 public partial class Reading : ContentPage
 {
+    private bool _autoSaveDisconnected = false;
     private int _liveSeq;                 // newest keypad change wins
     private bool _progText;               // true while code (not the user) changes txtCustomEntry
     private bool _liveDirty;              // live preview differs from the committed reading
@@ -720,32 +721,70 @@ public partial class Reading : ContentPage
         ResetPadToReading(false);      // docked keypad: sync the entry (does nothing on small screens)
     }
 
+
     private async Task PromptDisconnectedAsync(Consumers c)
     {
-        if (c.status != 0) return;                                           // already billed/saved
-        if ((c.consumer_status ?? "").Trim().Equals("A", StringComparison.OrdinalIgnoreCase)) return;
-        if (_inactiveContinue.Contains(c.accountID)) return;                 // already answered "Yes"
+        if (c.status != 0) return;
+
+        if ((c.consumer_status ?? "").Trim()
+            .Equals("A", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        if (_inactiveContinue.Contains(c.accountID)) return;
 
         bool cont;
-        _searchPromptOpen = true;                                            // block hardware keys while asking
+
+        _searchPromptOpen = true;
+
         try
         {
-            cont = await DisplayAlertAsync("Notice",
-                "Disconnected Consumer, Do you want to continue Reading?", "Yes", "No");
+            cont = await DisplayAlertAsync(
+                "Disconnected Consumer",
+                "Do you want to continue Reading?",
+                "Yes",
+                "No");
         }
-        finally { _searchPromptOpen = false; }
+        finally
+        {
+            _searchPromptOpen = false;
+        }
 
-        if (txtConsumerAcctNo.Text != c.accountNo) return;                   // user moved on meanwhile
+        // Prevent saving if the user has already moved to another consumer.
+        if (txtConsumerAcctNo.Text != c.accountNo) return;
 
-        if (cont) { _inactiveContinue.Add(c.accountID); return; }
+        if (cont)
+        {
+            _inactiveContinue.Add(c.accountID);
+            return;
+        }
 
-        // "No": remark = Disconnected, handled exactly like a "-NB" remark
+        // User selected NO.
+        // Automatically save this consumer as Disconnected.
         var items = pickerRemarks.ItemsSource as List<string>;
-        string remark = items?.FirstOrDefault(r => r.Trim().Equals("Disconnected", StringComparison.OrdinalIgnoreCase))
-                        ?? "Disconnected";
-        txtRemarks.Text = remark;          // picker stays at -1, so CurrentRemark() reads txtRemarks
+
+        string remark = items?.FirstOrDefault(r =>
+            r.Trim().Equals(
+                "Disconnected",
+                StringComparison.OrdinalIgnoreCase))
+            ?? "Disconnected";
+
+        pickerRemarks.SelectedIndex = -1;
+        txtRemarks.Text = remark;
+
         ApplyNoBillState();
+
+        _autoSaveDisconnected = true;
+
+        try
+        {
+            await SaveReadingAsync();
+        }
+        finally
+        {
+            _autoSaveDisconnected = false;
+        }
     }
+
     private void ShowBlankBill()
     {
         txtConsumerUsage.Text = " ";
@@ -3416,10 +3455,18 @@ public partial class Reading : ContentPage
             }
         }
 
-        bool confirm = await DisplayAlertAsync("Confirm Saving",
-        noBill ? $"Save this consumer as \"{remark}\" without a reading?" : "Save this transaction?",
-        "Yes", "No");
-        if (!confirm) return;
+        if (!_autoSaveDisconnected)
+        {
+            bool confirm = await DisplayAlertAsync(
+                "Confirm Saving",
+                noBill
+                    ? $"Save this consumer as \"{remark}\" without a reading?"
+                    : "Save this transaction?",
+                "Yes",
+                "No");
+
+            if (!confirm) return;
+        }
 
         Consumers? consumer = ConsumerStore.Instance.FindByAccountNo(txtConsumerAcctNo.Text);
         if (consumer == null) return;
@@ -3451,28 +3498,47 @@ public partial class Reading : ContentPage
             ConsumerStore.Instance.MarkBilled(consumer);
             UpdateSummaryCount();
 
-            if (!noBill)                                    // no bill = nothing to print
+            // No-bill transactions are never printed.
+            // This includes -NB and Disconnected remarks.
+
+            if (!noBill)
             {
-                string? printBlock = PrinterGuard.GetUnavailableReason();
-                // printer unusable: no prompt, no loading, no printing. Only tell the user if Auto Print was on.
-                if (isPrintOn)
-                    await ShowWarningAsync("Print Notice", "The reading was saved but NOT printed.\n\n" + printBlock);
-            }
-            else
-            {
-                bool toPrint = isPrintOn ? true : await DisplayAlertAsync("Confirm", "Print Transaction?", "Yes", "No");
+                bool toPrint = isPrintOn
+                    ? true
+                    : await DisplayAlertAsync(
+                        "Confirm",
+                        "Print Transaction?",
+                        "Yes",
+                        "No");
+
                 if (toPrint)
                 {
                     string output;
+
                     SetBusy(true, "Printing, please wait...");
-                    try { output = await DoPrintBill(consumer); }
-                    finally { SetBusy(false); }
+
+                    try
+                    {
+                        output = await DoPrintBill(consumer);
+                    }
+                    finally
+                    {
+                        SetBusy(false);
+                    }
 
                     if (output != "Done printing.")
-                        await ShowWarningAsync("Print Notice", output, level: WarnLevel.Critical);
+                    {
+                        await ShowWarningAsync(
+                            "Print Notice",
+                            output,
+                            level: WarnLevel.Critical);
+                    }
                 }
             }
-            await MoveAfterSaveAsync(consumer, pickerBillingFilter.SelectedIndex);
+
+            await MoveAfterSaveAsync(
+                consumer,
+                pickerBillingFilter.SelectedIndex);
         }
         else
         {

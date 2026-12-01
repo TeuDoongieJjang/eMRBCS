@@ -194,9 +194,7 @@ public partial class Reports : ContentPage
             await printer.FeedAsync(1);
 
             // ---- TITLE ----
-            await printer.PrintTextAsync("Summary of", PrintAlign.Center, new PrintStyle(High: true));
-            await printer.PrintTextAsync("Unbilled", PrintAlign.Center, new PrintStyle(High: true));
-            await printer.PrintTextAsync("Consumers", PrintAlign.Center, new PrintStyle(High: true));
+            await printer.PrintTextAsync("Summary of Unbilled Consumers", PrintAlign.Center, new PrintStyle(High: true));
 
             // ---- MONTH ----
             await printer.PrintTextAsync("For the month of " + DateTime.Now.ToString("MMM yyyy"),
@@ -308,8 +306,7 @@ public partial class Reports : ContentPage
             await printer.FeedAsync(1);
 
             // ---- TITLE ----
-            await printer.PrintTextAsync("Summary of", PrintAlign.Center, new PrintStyle(High: true));
-            await printer.PrintTextAsync("Billed Consumers", PrintAlign.Center, new PrintStyle(High: true));
+            await printer.PrintTextAsync("Summary of Billed Consumers", PrintAlign.Center, new PrintStyle(High: true));
 
             // ---- MONTH ----
             await printer.PrintTextAsync("For the month of " + DateTime.Now.ToString("MMM yyyy"),
@@ -420,8 +417,7 @@ public partial class Reports : ContentPage
             await printer.FeedAsync(1);
 
             // ---- TITLE ----
-            await printer.PrintTextAsync("Billed Consumers", PrintAlign.Center, new PrintStyle(High: true));
-            await printer.PrintTextAsync("with Remarks", PrintAlign.Center, new PrintStyle(High: true));
+            await printer.PrintTextAsync("Billed Consumers with Remarks", PrintAlign.Center, new PrintStyle(High: true));
 
             // ---- MONTH ----
             await printer.PrintTextAsync("For the month of " + DateTime.Now.ToString("MMM yyyy"),
