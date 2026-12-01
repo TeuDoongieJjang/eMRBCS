@@ -1,20 +1,17 @@
 ﻿using eMRBCS.Models;
+using System.Globalization;
 
 namespace eMRBCS.Services
 {
-    public sealed record CommodityLine(string Label, int From, int To, decimal Quantity, decimal Rate, decimal Amount, bool IsMinimum);
+    public sealed record CommodityLine(string Label, decimal From, decimal To, decimal Quantity, decimal Rate, decimal Amount, bool IsMinimum);
 
     public static class RateCalculator
     {
-        // Fixed tiers: Minimum 0-10, 11-20, 21-30, 31-40, 41-50, 51-up  (6 tiers)
+        // Tiers: Minimum 0-10 | 11-20 | 21-30 | 31-40 | 41-50 | 51-consumption  (6 tiers)
         private const int TierCount = 6;
 
-        /// rates = Billing_rates rows of ONE consumer type + meter size, ordered by bill_id.
-        /// If the table has fewer than 6 rows, the missing tiers reuse the LAST row's rate
-        /// (e.g. a 5-row table: 41-up rate is used for both 41-50 and 51-up).
-        /// Labels show the usage range actually billed and the quantity in brackets:
-        ///   "Minimum 0 - 10 (10)", "11 - 20 (10)", ..., "51 - 100 (50)"
-        public static List<CommodityLine> Breakdown(IList<Billing_rates>? rates, float usage, int minUsage = 0, int tierSize = 10)
+        private static string Fmt(decimal v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+        public static List<CommodityLine> Breakdown(IList<Billing_rates>? rates, float usage, int tierSize = 10)
         {
             var lines = new List<CommodityLine>();
             if (rates == null || rates.Count == 0) return lines;
@@ -22,28 +19,27 @@ namespace eMRBCS.Services
 
             decimal RateOf(int tier) => (decimal)rates[Math.Min(tier, rates.Count - 1)].brate;
 
-            int remaining = Math.Max(0, (int)usage - Math.Max(0, minUsage));
+            decimal total = (decimal)Math.Max(0f, usage);   // FULL consumption, nothing subtracted
+            decimal size = tierSize;
 
-            // tier 0: minimum, always billed
+            // Tier 0: minimum, always billed (flat amount)
+            decimal minQty = Math.Min(total, size);
             decimal minRate = RateOf(0);
-            lines.Add(new CommodityLine($"Minimum 0 - {tierSize} ({tierSize})", 0, tierSize, tierSize, minRate, minRate, true));
+            lines.Add(new CommodityLine($"Minimum 0 - {tierSize} ({Fmt(minQty)})",
+                                        0, size, minQty, minRate, minRate, true));
 
-            int covered = tierSize;
-            remaining = Math.Max(0, remaining - tierSize);
+            decimal covered = size;
 
-            for (int tier = 1; tier < TierCount && remaining > 0; tier++)
+            for (int tier = 1; tier < TierCount && total > covered; tier++)
             {
-                bool isLast = tier == TierCount - 1;                  // 51-up takes everything left
-                int take = isLast ? remaining : Math.Min(remaining, tierSize);
+                bool isLast = tier == TierCount - 1;                       // 51 - consumption
+                decimal upper = isLast ? total : Math.Min(total, covered + size);
+                decimal take = upper - covered;
                 decimal rate = RateOf(tier);
 
-                int from = covered + 1;
-                int to = covered + take;
-
-                lines.Add(new CommodityLine($"{from} - {to} ({take})", from, to, take, rate, take * rate, false));
-
-                covered += take;
-                remaining -= take;
+                lines.Add(new CommodityLine($"{Fmt(covered + 1)} - {Fmt(upper)} ({Fmt(take)})",
+                                            covered + 1, upper, take, rate, take * rate, false));
+                covered = upper;
             }
             return lines;
         }

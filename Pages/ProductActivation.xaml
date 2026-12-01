@@ -158,7 +158,7 @@
 
                 <Label  Grid.Row="5"
                     Grid.Column="0"
-                    Text="To activate your copy, please send the product key to MSL Co representative and request for the activation key."
+                    Text="To activate your copy, please send the product key to MLS Personnel and request for the activation key at support@microlinesmanila.com"
                     Margin="10,5,0,0"
                     FontSize="14"
                     VerticalOptions="Start"

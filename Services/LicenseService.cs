@@ -452,13 +452,12 @@ public sealed class LicenseService
                     "files",
                     () => HasAllFilesAccess,
                     LaunchAllFilesSettings,
-                    "To protect your license, the app needs " +
+
                     "\"All files access\".\n\n" +
                     "Tap Open Settings, turn ON " +
-                    "\"Allow access to manage all files\" " +
+                    "\"Allow access to backup all files\" " +
                     "for this app, then return to eMRBCS.",
-                    "Allow \"All files access\" so eMRBCS " +
-                    "can maintain its redundant license records.");
+                    "Allow \"All files access\" to backup all files ");
 
                 if (ok)
                 {

@@ -15,7 +15,9 @@ using eMRBCS.Platforms.Android;
 #endif
 
 namespace eMRBCS.Pages;
-
+/*
+ *  
+ *  */
 public sealed record SearchResultItem(int Index, string Text);
 public partial class Reading : ContentPage
 {
@@ -328,14 +330,21 @@ public partial class Reading : ContentPage
     {
         string entry = txtCustomEntry.Text;
         int field = selected_field;
+        bool autoReading = field == 0 && IsAutoReadingRemark();   // CHG
         ClosePad();
 
-        if (!string.IsNullOrEmpty(entry))
+        if (autoReading)                                          // CHG: never overwrite with the keypad text
+        {
+            _liveDirty = false;
+            _editLabel = null;                                    // nothing to restore
+            await RecomputeCurrentAsync(force: true);             // keeps average + prev
+        }
+        else if (!string.IsNullOrEmpty(entry))
         {
             if (field == 0)
             {
                 _liveDirty = false;
-                _editLabel = null;                       // committed: nothing to restore
+                _editLabel = null;
                 txtConsumerPresReading.Text = ParseFloat(entry).ToString();
                 await RecomputeCurrentAsync(force: true);
             }
@@ -354,7 +363,7 @@ public partial class Reading : ContentPage
     {
         bool wasReading = selected_field == 0;
         ClosePad();
-        if (!_padDocked && wasReading && _smallBackup != null)
+        if (!_padDocked && wasReading && _smallBackup != null && !IsAutoReadingRemark())   // CHG
             txtConsumerPresReading.Text = _smallBackup;                // small screen: old reading back
         ResetPadToReading();                                           // docked: restores the old reading
         if (wasReading) await RefreshAfterCancelAsync();
@@ -689,6 +698,7 @@ public partial class Reading : ContentPage
 
     private async void OnPadTextLive(object? sender, TextChangedEventArgs e)
     {
+        if (BlockAutoReadingEdit()) return;
         if (_progText || selected_field != 0) return;                 // only the Present Reading field
         if (!_padDocked && !gridNumericPad.IsVisible) return;
         if (string.IsNullOrWhiteSpace(txtConsumerAcctNo.Text)) return;
@@ -1156,7 +1166,35 @@ public partial class Reading : ContentPage
         txtConsumerPresReading.Text = ParseFloat(entry).ToString();
         await RecomputeCurrentAsync(force: true);
     }
+    private bool IsAutoReadingRemark()
+    {
+        string r = CurrentRemark();
+        return r.Contains("-AM", StringComparison.Ordinal) || r.Contains("-ANM", StringComparison.Ordinal);
+    }
 
+    private bool BlockAutoReadingEdit()
+    {
+        if (_progText || selected_field != 0 || !IsAutoReadingRemark()) return false;
+        string cur = (txtConsumerPresReading.Text ?? "").Trim();
+        if ((txtCustomEntry.Text ?? "").Trim() != cur)
+        {
+            _progText = true;
+            txtCustomEntry.Text = cur;
+            _progText = false;
+        }
+        return true;
+    }
+
+    private void SyncPadToReading()
+    {
+        if (selected_field != 0) return;
+        string cur = (txtConsumerPresReading.Text ?? "").Trim();
+        _progText = true;
+        txtCustomEntry.Text = cur;
+        _progText = false;
+        _editBackup = txtConsumerPresReading.Text;   // Reset/Cancel must not blank it
+        _lastCommitted = cur;                        // Save will not recompute it
+    }
     private async void OnCloseDetails(object sender, EventArgs e)
     {
         ////await Navigation.PopAsync();
@@ -1729,6 +1767,7 @@ public partial class Reading : ContentPage
         txtCustomEntry.TextChanged += (_, e) =>
         {
             if (!_padDocked) return;
+            if (BlockAutoReadingEdit()) return;
             var lbl = LabelForField(selected_field);
             if (lbl == null) return;
             string t = e.NewTextValue ?? "";
@@ -2228,6 +2267,7 @@ public partial class Reading : ContentPage
         txtConsumerCurrentBill.Text = consumer.currentbill.ToString("#,##0.00");
         txtConsumerTotalBill.Text = consumer.total_bill.ToString("#,##0.00");
         txtConsumerUsage.Text = FormatQty(consumer.usage);
+        if (IsAutoReadingRemark()) SyncPadToReading();
     }
     private readonly record struct ChargeResult(float CurrentBill, float Total, float Penalty);
 
@@ -2242,10 +2282,9 @@ public partial class Reading : ContentPage
         }
         else
         {
-            float billable = Math.Max(0, usage - Math.Max(0, c.minusage));
             var rates = await new DBService().GetBillrates(c.consumer_type, c.metersize);
             if (rates == null || rates.Count == 0) return default;
-            current = (float)RateCalculator.Breakdown(rates, billable).Sum(l => l.Amount);
+            current = (float)RateCalculator.Breakdown(rates, usage).Sum(l => l.Amount);
         }
 
         float penaltyBase = current - discount;
@@ -2326,10 +2365,6 @@ public partial class Reading : ContentPage
             return _TotalBill;
         }
 
-        if (consumer.minusage > 0)
-        {
-            _computedUsage = _computedUsage - consumer.minusage;
-        }
         if (_computedUsage < 0)
         {
             _computedUsage = 0;
@@ -2850,7 +2885,7 @@ public partial class Reading : ContentPage
 
             List<CommodityLine>? commodityLines = null;
             if (d.PLAWD && consumer.currentbill > 0)
-                commodityLines = RateCalculator.Breakdown(rates, consumer.usage, consumer.minusage);
+                commodityLines = RateCalculator.Breakdown(rates, consumer.usage);
 
             BillAmounts bill = ComputeBillAmounts(consumer, d, maintenanceFee, sewerageRate, commodityLines);
 
@@ -2946,7 +2981,7 @@ public partial class Reading : ContentPage
                 await printer.PrintTextAsync("COMMODITY CHARGES", PrintAlign.Left, new PrintStyle(Bold: true));
                 foreach (var line in commodityLines)
                 {
-                    string left = $"{line.Label} x {line.Rate:0.00}";
+                    string left = line.IsMinimum ? line.Label : $"{line.Label} x {line.Rate:0.00}";
                     await printer.PrintRowAsync(left, RoundMLS(line.Amount, rule).ToString("#,##0.00"));
                 }
                 await printer.PrintSeparatorAsync(SeparatorStyle.Broken);

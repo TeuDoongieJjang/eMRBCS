@@ -226,7 +226,6 @@ public partial class Reports : ContentPage
     }
     public Task<string> DoPrintBilledSummary_EscPOS(Consumers c, List<Consumers> l)
     => PrintGate.RunAsync(() => DoPrintBilledSummary_EscPOSCore(c, l));
-    // likewise DoPrintBilledSummary_EscPOS and DoPrintReportConsumerWithRemarks_EscPOS
     public async Task<string> DoPrintBilledSummary_EscPOSCore(Consumers consumer, List<Consumers> consumers)
     {
         if (consumer == null)
@@ -336,7 +335,6 @@ public partial class Reports : ContentPage
     }
     public Task<string> DoPrintReportConsumerWithRemarks_EscPOS(Consumers c, List<Consumers> l)
     => PrintGate.RunAsync(() => DoPrintReportConsumerWithRemarks_EscPOSCore(c, l));
-    // likewise DoPrintBilledSummary_EscPOS and DoPrintReportConsumerWithRemarks_EscPOS
     public async Task<string> DoPrintReportConsumerWithRemarks_EscPOSCore(Consumers consumer, List<Consumers> consumers)
     {
         if (consumer == null)
