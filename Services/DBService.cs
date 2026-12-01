@@ -312,10 +312,10 @@ namespace eMRBCS.Services
                 InitializeDatabase();
                 if (rptRequest == 1)
                 {
-                    _newlist = Database.Table<Consumers>().Where(c => c.status == 1).OrderBy(c => c.accountID).ToList();
+                    _newlist = Database.Table<Consumers>().Where(c => c.status == 1)
+                                       .OrderBy(c => c.accountID).ToList()
+                                       .Where(c => !MOA.IsNoBillRemark(c.remarks)).ToList();
                 }
-
-
             });
             return _newlist;
         }
@@ -328,10 +328,9 @@ namespace eMRBCS.Services
                 InitializeDatabase();
                 if (rptRequest == 1)
                 {
-                    _newlist = Database.Table<Consumers>().Where(c => c.status != 1).OrderBy(c => c.accountID).ToList();
+                    _newlist = Database.Table<Consumers>().OrderBy(c => c.accountID).ToList()
+                                       .Where(c => c.status != 1 || MOA.IsNoBillRemark(c.remarks)).ToList();
                 }
-
-
             });
             return _newlist;
         }

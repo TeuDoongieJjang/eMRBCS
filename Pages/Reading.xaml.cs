@@ -44,6 +44,7 @@ public partial class Reading : ContentPage
     private bool _fitting, _fitQueued;
     private bool _loadedOnce;            // OnAppearing must load the tapped consumer only once
     private bool _nameInlineActive;      // big screens: typing the name inline
+    private readonly HashSet<int> _inactiveContinue = new();
     private string? _lastCommitted;      // docked pad: last typed reading that was already computed
     private double _lastW, _lastH;       // last size used by ApplyResponsive
     private double _k = 1;               // current text scale
@@ -326,6 +327,7 @@ public partial class Reading : ContentPage
 
     private void AppendDigit(char d)
     {
+        if (selected_field == 0 && IsNoBillNow()) return;
         if (ReadingFull()) return;                          // ignore extra digits
         string t = txtCustomEntry.Text ?? "";
         txtCustomEntry.Text = (t == "0" && selected_field == 0) ? d.ToString() : t + d;
@@ -341,10 +343,15 @@ public partial class Reading : ContentPage
     {
         string entry = txtCustomEntry.Text;
         int field = selected_field;
+        bool noBill = field == 0 && IsNoBillNow();
         bool autoReading = field == 0 && IsAutoReadingRemark();   // CHG
         ClosePad();
 
-        if (autoReading)                                          // CHG: never overwrite with the keypad text
+        if (noBill)
+        {
+            ApplyNoBillState();                       // ignore the keypad, keep it blank
+        }
+        else if (autoReading)                                          // CHG: never overwrite with the keypad text
         {
             _liveDirty = false;
             _editLabel = null;                                    // nothing to restore
@@ -700,7 +707,45 @@ public partial class Reading : ContentPage
     //        OnConsumerLoad(ConsumerRecords.acctNo);
     //        btnSave.Focus();
     //    }
+    private bool IsNoBillNow() => MOA.IsNoBillRemark(CurrentRemark());
 
+    /// Blank pres reading / usage / bill on screen (nothing is saved yet).
+    private void ApplyNoBillState()
+    {
+        _liveSeq++;                    // cancel any pending live compute
+        _liveDirty = false;
+        _lastCommitted = null;
+        txtConsumerPresReading.Text = " ";
+        ShowBlankBill();
+        ResetPadToReading(false);      // docked keypad: sync the entry (does nothing on small screens)
+    }
+
+    private async Task PromptDisconnectedAsync(Consumers c)
+    {
+        if (c.status != 0) return;                                           // already billed/saved
+        if ((c.consumer_status ?? "").Trim().Equals("A", StringComparison.OrdinalIgnoreCase)) return;
+        if (_inactiveContinue.Contains(c.accountID)) return;                 // already answered "Yes"
+
+        bool cont;
+        _searchPromptOpen = true;                                            // block hardware keys while asking
+        try
+        {
+            cont = await DisplayAlertAsync("Notice",
+                "Disconnected Consumer, Do you want to continue Reading?", "Yes", "No");
+        }
+        finally { _searchPromptOpen = false; }
+
+        if (txtConsumerAcctNo.Text != c.accountNo) return;                   // user moved on meanwhile
+
+        if (cont) { _inactiveContinue.Add(c.accountID); return; }
+
+        // "No": remark = Disconnected, handled exactly like a "-NB" remark
+        var items = pickerRemarks.ItemsSource as List<string>;
+        string remark = items?.FirstOrDefault(r => r.Trim().Equals("Disconnected", StringComparison.OrdinalIgnoreCase))
+                        ?? "Disconnected";
+        txtRemarks.Text = remark;          // picker stays at -1, so CurrentRemark() reads txtRemarks
+        ApplyNoBillState();
+    }
     private void ShowBlankBill()
     {
         txtConsumerUsage.Text = " ";
@@ -1103,7 +1148,7 @@ public partial class Reading : ContentPage
             bool isSaved = consumer.status != 0;     // unsaved consumers must not show leftover values
 
             txtConsumerPrevReading.Text = consumer.prevreading.ToString();
-            txtConsumerUsage.Text = isSaved ? FormatQty(consumer.usage) : " ";
+            txtConsumerUsage.Text = isSaved && !MOA.IsNoBillRemark(consumer.remarks) ? FormatQty(consumer.usage) : " ";
             txtConsumerCurrentBill.Text = isSaved ? consumer.currentbill.ToString("#,##0.00") : "0.00";
 
             lblArrears.Text = consumer.arrears < 0 ? "Advance:" : "Arrears:";
@@ -1128,6 +1173,7 @@ public partial class Reading : ContentPage
             FitAddress();
             ResetPadToReading(false);
             QueueFit();
+            await PromptDisconnectedAsync(consumer);
         }
         catch (Exception ex)
         {
@@ -2124,6 +2170,7 @@ public partial class Reading : ContentPage
 
     private void OnClickDash(object sender, EventArgs e)
     {
+        if (selected_field == 0 && IsNoBillNow()) return;
         if (selected_field == 0)
         {
             txtCustomEntry.Text = txtCustomEntry.Text.Contains("-") ? txtCustomEntry.Text.Replace("-", "") : "-" + txtCustomEntry.Text;
@@ -2166,6 +2213,7 @@ public partial class Reading : ContentPage
 
     private void OnClickPeriod(object sender, EventArgs e)
     {
+        if (selected_field == 0 && IsNoBillNow()) return;
         string t = txtCustomEntry.Text ?? "";
         if (selected_field == 0)
         {
@@ -3182,7 +3230,11 @@ public partial class Reading : ContentPage
 
         var result = ConsumerStore.Instance.FindByAccountNo(txtConsumerAcctNo.Text);
         if (result == null) return;
-
+        if (MOA.IsNoBillRemark(result.remarks))
+        {
+            await DisplayAlertAsync("Print Notice", "This consumer has no bill to print.", "Ok");
+            return;
+        }
         string output;
         SetBusy(true, "Printing, please wait...");
         try { output = await DoPrintBill(result); }
@@ -3315,14 +3367,16 @@ public partial class Reading : ContentPage
     {
         if (string.IsNullOrEmpty(txtConsumerAcctNo.Text)) return;
 
-        await CommitPendingReadingAsync();
-
         string remark = CurrentRemark();
-        bool noReadingNeeded = remark == "Zero Reading" || remark.Contains("-AM") || remark.Contains("-ANM");
+        bool noBill = MOA.IsNoBillRemark(remark);            // "-NB" or "Disconnected"
 
-        bool noBill = decimal.TryParse(txtConsumerCurrentBill.Text, out decimal bill) && bill == 0;
+        if (!noBill) await CommitPendingReadingAsync();
+
+        bool noReadingNeeded = noBill || remark == "Zero Reading" || remark.Contains("-AM") || remark.Contains("-ANM");
+
+        bool noBillAmt = decimal.TryParse(txtConsumerCurrentBill.Text, out decimal bill) && bill == 0;
         bool noReading = string.IsNullOrWhiteSpace(txtConsumerPresReading.Text);
-        if (!noReadingNeeded && (noBill || noReading))
+        if (!noReadingNeeded && (noBillAmt || noReading))
         {
             await ShowWarningAsync("Notice", "Please enter the present reading first.");
             return;
@@ -3334,7 +3388,7 @@ public partial class Reading : ContentPage
         double usageNow = present - previous;
 
         bool isPresentLess = !noReadingNeeded && present < previous;
-        if ((decimal.TryParse(txtConsumerUsage.Text, out decimal Usage) && Usage < 0) || isPresentLess)
+        if (!noBill && ((decimal.TryParse(txtConsumerUsage.Text, out decimal Usage) && Usage < 0) || isPresentLess))
         {
             bool confirmUsage = await ShowWarningAsync("NEGATIVE CONSUMPTION!",
                 "Present reading is less than the Previous reading!\n\nDo you want to continue?",
@@ -3362,16 +3416,29 @@ public partial class Reading : ContentPage
             }
         }
 
-        bool confirm = await DisplayAlertAsync("Confirm Saving", "Save this transaction?", "Yes", "No");
+        bool confirm = await DisplayAlertAsync("Confirm Saving",
+        noBill ? $"Save this consumer as \"{remark}\" without a reading?" : "Save this transaction?",
+        "Yes", "No");
         if (!confirm) return;
 
         Consumers? consumer = ConsumerStore.Instance.FindByAccountNo(txtConsumerAcctNo.Text);
         if (consumer == null) return;
 
-        bool userRemark = !string.IsNullOrWhiteSpace(remark) && remark != "Normal Reading" && !IsAutoRemark(remark);
-
-        consumer.presreading = ParseFloat(txtConsumerPresReading.Text);
-        consumer.remarks = userRemark ? remark : strRemarks;     // "" = normal reading (printed as "Normal Reading")
+        if (noBill)
+        {
+            consumer.presreading = 0;          // blank reading
+            consumer.usage = 0;                // blank usage
+            consumer.currentbill = 0;          // reading-derived values are cleared so nothing stale remains
+            consumer.total_bill = 0;
+            consumer.penaltyamt = 0;
+            consumer.remarks = remark;         // all other fields stay as they are
+        }
+        else
+        {
+            bool userRemark = !string.IsNullOrWhiteSpace(remark) && remark != "Normal Reading" && !IsAutoRemark(remark);
+            consumer.presreading = ParseFloat(txtConsumerPresReading.Text);
+            consumer.remarks = userRemark ? remark : strRemarks;
+        }
 
         dbService = new DBService();
         bool isSaveSuccess;
@@ -3384,9 +3451,9 @@ public partial class Reading : ContentPage
             ConsumerStore.Instance.MarkBilled(consumer);
             UpdateSummaryCount();
 
-            string? printBlock = PrinterGuard.GetUnavailableReason();
-            if (printBlock != null)
+            if (!noBill)                                    // no bill = nothing to print
             {
+                string? printBlock = PrinterGuard.GetUnavailableReason();
                 // printer unusable: no prompt, no loading, no printing. Only tell the user if Auto Print was on.
                 if (isPrintOn)
                     await ShowWarningAsync("Print Notice", "The reading was saved but NOT printed.\n\n" + printBlock);
@@ -3456,7 +3523,10 @@ public partial class Reading : ContentPage
         btnSave.Focus();
 
         if (selectedindex != -1)
-            await RecomputeCurrentAsync();      // NEW
+        {
+            if (MOA.IsNoBillRemark(txtRemarks.Text)) ApplyNoBillState();   // blank reading/usage/bill
+            else await RecomputeCurrentAsync();
+        }
     }
 
     private void OnRemarkFocus(object sender, FocusEventArgs e)

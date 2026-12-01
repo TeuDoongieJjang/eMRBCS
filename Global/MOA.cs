@@ -3,6 +3,12 @@ namespace eMRBCS.Global
 {
     public static class MOA
     {
+        /// Remarks that are saved WITHOUT a reading/bill: any "-NB" remark, plus "Disconnected".
+        public static bool IsNoBillRemark(string? remarks)
+            => !string.IsNullOrWhiteSpace(remarks)
+               && (remarks.Contains("-NB", StringComparison.OrdinalIgnoreCase)
+                   || remarks.Trim().Equals("Disconnected", StringComparison.OrdinalIgnoreCase));
+
         /// "Consumer List with Remarks" report, but never on the customer's bill.
         public static bool IsInternalRemark(string? remarks)
             => !string.IsNullOrWhiteSpace(remarks)
