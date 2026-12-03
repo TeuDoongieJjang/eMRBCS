@@ -61,14 +61,30 @@ public partial class Login : ContentPage
         lblversion.Text = $"v{fullVersion}";
     }
 
+
     protected override async void OnAppearing()
     {
         base.OnAppearing();
-        await LicenseService.Instance.EnsureStorageAccessAsync(this);
-        //await LicenseDebug.ShowAsync(this);
-        if (!await ApplyLicenseStateAsync()) return;   // expired -> license panel is shown instead of login
+
+        var license = LicenseService.Instance;
+
+        // Permission must be granted before showing login.
+        bool hasPermission =
+            await license.EnsureStorageAccessAsync(this);
+
+        if (!hasPermission || !license.HasAllFilesAccess)
+        {
+            loginPanel.IsVisible = false;
+            licensePanel.IsVisible = false;
+            return;
+        }
+
+        if (!await ApplyLicenseStateAsync())
+            return;
+
         await ContinueStartupAsync();
     }
+
 
     private async Task ContinueStartupAsync()
     {
@@ -175,7 +191,23 @@ public partial class Login : ContentPage
 
     private async Task LoginAsync()
     {
-        if (!await ApplyLicenseStateAsync()) return;
+        // SECURITY CHECK:
+        // Never authenticate without All Files Access.
+        var license = LicenseService.Instance;
+
+        bool hasPermission =
+            await license.EnsureStorageAccessAsync(this);
+
+        if (!hasPermission || !license.HasAllFilesAccess)
+        {
+            loginPanel.IsVisible = false;
+            licensePanel.IsVisible = false;
+            return;
+        }
+
+        // Verify license after permission is confirmed.
+        if (!await ApplyLicenseStateAsync())
+            return;
         string username = usernameEntry.Text;
         string password = passwordEntry.Text;
 

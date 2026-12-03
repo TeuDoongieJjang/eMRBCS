@@ -430,48 +430,51 @@ public sealed class LicenseService
     // There is no WRITE_SETTINGS permission.
     // ------------------------------------------------------------
 
-    public async Task EnsureStorageAccessAsync(Page page)
+    public async Task<bool> EnsureStorageAccessAsync(Page page)
     {
 #if ANDROID
         if (HasAllFilesAccess)
-            return;
+            return true;
 
         await _askGate.WaitAsync();
 
         try
         {
+            // Always verify again after acquiring the lock.
             if (HasAllFilesAccess)
-                return;
+                return true;
 
             await InitializeAsync();
 
-            if (!HasAllFilesAccess)
-            {
-                bool ok = await AskPermissionAsync(
-                    page,
-                    "files",
-                    () => HasAllFilesAccess,
-                    LaunchAllFilesSettings,
+            bool ok = await AskPermissionAsync(
+                page,
+                "files",
+                () => HasAllFilesAccess,
+                LaunchAllFilesSettings,
 
-                    "\"All files access\".\n\n" +
+                "\"All files access\".\n\n" +
                     "Tap Open Settings, turn ON " +
                     "\"Allow access to backup all files\" " +
                     "for this app, then return to eMRBCS.",
+
                     "Allow \"All files access\" to backup all files ");
 
-                if (ok)
-                {
-                    // Re-read surviving copies and repair all locations.
-                    await Task.Run(Reload);
-                }
-            }
+            // Never continue unless Android confirms permission.
+            if (!ok || !HasAllFilesAccess)
+                return false;
+
+            // Reload and repair license storage after permission.
+            await Task.Run(Reload);
+
+            // Final verification.
+            return HasAllFilesAccess;
         }
         finally
         {
             _askGate.Release();
         }
 #else
-        await Task.CompletedTask;
+    return true;
 #endif
     }
 
@@ -502,13 +505,39 @@ public sealed class LicenseService
 
             launch();
 
-            if (await WaitForAsync(has, TimeSpan.FromMinutes(3)))
+            if (await WaitForPermissionReturnAsync(has))
                 return true;
 
             // permission still not granted -> ask again (loop)
         }
 
         return true;
+    }
+
+    private static async Task<bool> WaitForPermissionReturnAsync(
+        Func<bool> has)
+    {
+        var activity = Platform.CurrentActivity;
+
+        // Allow Android Settings time to open.
+        await Task.Delay(750);
+
+        var timeout = DateTime.UtcNow.AddMinutes(3);
+
+        while (DateTime.UtcNow < timeout)
+        {
+            if (has())
+                return true;
+
+            // The user returned to eMRBCS.
+            // If permission is still missing, reprompt.
+            if (activity != null && activity.HasWindowFocus)
+                return false;
+
+            await Task.Delay(250);
+        }
+
+        return has();
     }
 
     private static void LaunchAllFilesSettings()
